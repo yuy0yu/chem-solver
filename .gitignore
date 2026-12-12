@@ -9,9 +9,8 @@ api-key.local.json
 .env.*
 
 # Windows 本地启动脚本
-一键启动.bat
-停止服务.bat
-静默启动.vbs
+*.bat
+*.vbs
 server.js
 
 # 演示 / 临时文件
