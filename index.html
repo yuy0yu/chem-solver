@@ -980,24 +980,8 @@
   </div><!-- /layout -->
 </div>
 
-<script src="js/templates.js"></script>
-<script src="js/core.js"></script>
-<script src="js/scene3d.js"></script>
-<script src="js/engine3d.js"></script>
-<script src="js/engine3d-parts.js"></script>
-<script src="js/scene-lab.js"></script>
-<script src="js/scene-crystal.js"></script>
-<script src="js/scene-org3d.js"></script>
-<script src="js/viz.js"></script>
+<script src="js/bundle.js"></script>
 <script src="/api/local-config.js" onerror="window.HWLocalConfig={zhipu:false}"></script>
-<script src="js/llm.js"></script>
-<script src="js/substance-look.js"></script>
-<script src="js/element-kb.js"></script>
-<script src="js/notes.js"></script>
-<script src="js/kb.js"></script>
-<script src="js/quiz.js"></script>
-<script src="js/flow.js"></script>
-<script src="js/organic.js"></script>
 <!-- OCR 是"点了才用"的功能，但 js/ocr.js 有 2.2MB（内联中文语言包）、
      tesseract.min.js 还有 65KB。早先放在首屏同步加载，等于每次打开页面都先解析 2.3MB
      与本次操作无关的脚本。现在改成首次导入图片时才按顺序动态加载，见 ensureOCR()。 -->
