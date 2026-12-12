@@ -1,0 +1,31 @@
+# 依赖与本地环境（勿提交）
+node/
+node_modules/
+
+# 密钥 —— 绝对不能提交
+api-key.local.json
+*.key
+.env
+.env.*
+
+# Windows 本地启动脚本
+一键启动.bat
+停止服务.bat
+静默启动.vbs
+server.js
+
+# 演示 / 临时文件
+demo-notes.json
+sample.png
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+
+# 日志
+*.log
+npm-debug.log*

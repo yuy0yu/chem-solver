@@ -1,0 +1,3069 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>化学解析智能体 · Web版</title>
+<style>
+  :root{
+    /* 设计系统：低饱和中性灰 + 单一墨色主色；--primary 即唯一强调色（墨黑） */
+    --primary:#202524; --primary-d:#0e1211; --primary-soft:#eceeec; --primary-line:#d7dad7;
+    --bg:#f6f7f6; --card:#ffffff; --line:#e7e9e8; --line-strong:#dcdfdc;
+    --txt:#232827; --muted:#848c89; --ok:#536a5c; --bad:#855b56;
+    --shadow:0 1px 2px rgba(20,25,24,.03),0 8px 28px rgba(20,25,24,.05);
+    --r:14px;
+    --ease:cubic-bezier(.22,.61,.36,1);
+  }
+  *{box-sizing:border-box;}
+  html{scroll-behavior:smooth;}
+  body{margin:0;font-family:"PingFang SC","Microsoft YaHei",-apple-system,BlinkMacSystemFont,sans-serif;
+       background:var(--bg);color:var(--txt);line-height:1.65;-webkit-font-smoothing:antialiased;}
+  /* 顶栏：一行装完标题、副标题与导航。
+     桌面端整页不滚动，sticky 是无副作用的空操作；
+     窄屏退回整页滚动后，它就成了唯一能随时回主导航的入口。 */
+  header{flex:0 0 auto;position:sticky;top:0;z-index:20;background:rgba(255,255,255,.92);
+         backdrop-filter:saturate(180%) blur(8px);border-bottom:1px solid var(--line);}
+  .hd-in{max-width:1680px;margin:0 auto;padding:12px 24px;display:flex;align-items:center;gap:18px;}
+  .hd-l{min-width:0;flex:1;}
+  header h1{margin:0;font-size:17px;font-weight:600;letter-spacing:.2px;color:#1b201f;line-height:1.35;}
+  header p{margin:1px 0 0;font-size:12px;color:var(--muted);letter-spacing:.1px;
+           overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .hd-nav{display:flex;gap:4px;flex:0 0 auto;position:relative;}
+  /* 主导航：四个平级视图。选中项的墨色实底改由独立的滑动块承担，
+   * 这样切换时黑块会平滑移到新位置，与结果页签的动效一致。 */
+  .nav-btn{position:relative;z-index:1;
+           font-size:12.5px;color:var(--muted);background:none;border:1px solid transparent;
+           font-family:inherit;line-height:inherit;padding:6px 13px;border-radius:8px;cursor:pointer;
+           transition:color .26s var(--ease);white-space:nowrap;}
+  .nav-btn:hover{background:var(--primary-soft);color:var(--primary-d);}
+  .nav-btn.active{color:#fff;font-weight:600;}
+  .nav-btn.active:hover{background:none;}
+  .nav-btn:focus-visible{outline:2px solid var(--primary);outline-offset:2px;}
+  /* 滑动块：位置/尺寸由 JS 按激活项实测写入 */
+  .hd-nav .nav-pill{position:absolute;left:0;top:0;width:0;height:0;
+    border-radius:8px;background:var(--primary);border:1px solid var(--primary);
+    z-index:0;pointer-events:none;
+    transition:transform .36s var(--ease),width .36s var(--ease),height .36s var(--ease);
+    will-change:transform,width;}
+  .hd-nav .nav-pill.no-anim{transition:none;}
+  .hd-nav .nav-pill.hidden-pill{opacity:0;}
+  .mode{flex:0 0 auto;font-size:11.5px;font-weight:500;background:var(--primary-soft);
+        border:1px solid var(--primary-line);border-radius:999px;padding:4px 12px;color:var(--primary-d);
+        letter-spacing:.2px;white-space:nowrap;}
+  /* ---------- 三段独立滚动 ----------
+   * 原先整页只有一个滚动条：解析页往下翻时，左侧栏和主内容一起动，
+   * 想把左边状态固定住看根本做不到。
+   * 现在 body 是定高的 app shell，左栏 / 主内容各自是独立滚动容器，
+   * 滚轮落在哪个区域就只滚哪个；笔记页右侧的历史与统计面板再单独一列。 */
+  html,body{height:100%;}
+  body{overflow:hidden;display:flex;flex-direction:column;}
+  .wrap{max-width:1680px;margin:0 auto;padding:22px 24px 0;
+        flex:1 1 auto;min-height:0;display:flex;flex-direction:column;width:100%;}
+  /* 两栏布局：左侧栏 220px + 主内容区。
+     解析 / 学习工具 / AI 接入 是主内容区里三个平级视图，互相切换，都占满剩余宽度。
+     grid-auto-rows 必须是 minmax(0,1fr)：默认的 auto 行会按内容撑高，
+     子元素就撑破了外壳，overflow-y:auto 永远不触发（表现是"滚不动 / 被裁掉"）。 */
+  .layout{display:grid;grid-template-columns:220px minmax(0,1fr);grid-auto-rows:minmax(0,1fr);
+          gap:18px;align-items:stretch;flex:1 1 auto;min-height:0;}
+  .side-col{min-width:0;}
+  /* 左栏与主内容各自滚动；overscroll-behavior 防止滚到底后把滚动传给整页。
+     不写 scrollbar-gutter: 一旦预留槽位，就是一条常驻的空白竖条（Windows 下尤其明显）。 */
+  .side-left,.main-col{height:100%;min-height:0;overflow-y:auto;overscroll-behavior:contain;
+                       padding-bottom:26px;}
+  /* ---------- 滚动条：平时完全隐形，鼠标进入该区域才浮出来 ----------
+   * Windows 自带的那条白色凹槽在浅色底上非常扎眼，所以连轨道一起去掉；
+   * 只在 hover 时显示一条 6px 的半透明细条，既不抢视线，也不至于让人找不到"还能往下滑"。 */
+  .side-left,.main-col{scrollbar-width:thin;scrollbar-color:transparent transparent;}
+  .side-left:hover,.main-col:hover{scrollbar-color:rgba(32,37,36,.24) transparent;}
+  .side-left::-webkit-scrollbar,.main-col::-webkit-scrollbar{width:6px;height:6px;background:transparent;}
+  .side-left::-webkit-scrollbar-track,.main-col::-webkit-scrollbar-track,
+  .side-left::-webkit-scrollbar-corner,.main-col::-webkit-scrollbar-corner{background:transparent;}
+  .side-left::-webkit-scrollbar-thumb,.main-col::-webkit-scrollbar-thumb{
+    background:transparent;border-radius:3px;}
+  .side-left:hover::-webkit-scrollbar-thumb,.main-col:hover::-webkit-scrollbar-thumb{
+    background:rgba(32,37,36,.24);}
+  .side-left::-webkit-scrollbar-thumb:hover,.main-col::-webkit-scrollbar-thumb:hover{
+    background:rgba(32,37,36,.4);}
+  /* 主视图容器：切换时淡入上浮，与解析结果页签的节奏一致 */
+  .view{min-width:0;}
+  .view-panel{animation:fade .32s var(--ease) both;}
+  .side-card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+             padding:16px 17px;margin-bottom:14px;box-shadow:var(--shadow);}
+  .side-card h3{margin:0 0 10px;font-size:13px;font-weight:600;color:var(--primary-d);
+                display:flex;align-items:center;gap:7px;letter-spacing:.2px;}
+  .side-card h3::before{content:"";width:3px;height:13px;background:var(--primary);border-radius:2px;opacity:.85;}
+  .side-card p{margin:6px 0;font-size:12.5px;color:var(--muted);line-height:1.7;}
+  .side-card ol,.side-card ul{margin:6px 0;padding-left:19px;font-size:12.5px;color:var(--muted);line-height:1.85;}
+  .side-card li::marker{color:var(--primary);}
+  .side-kv{display:flex;justify-content:space-between;gap:8px;padding:5px 0;font-size:12.5px;border-bottom:1px dashed var(--line);}
+  .side-kv:last-child{border-bottom:none;}
+  .side-kv b{color:var(--primary-d);font-variant-numeric:tabular-nums;}
+  .side-note{font-size:11.5px;color:var(--muted);background:#f7f8f7;border-radius:8px;
+             padding:8px 10px;margin-top:9px;line-height:1.7;}
+  /* 窄屏回到普通文档流：三个嵌套滚动区在手机上只会互相打架，整页滚一次最顺手 */
+  @media(max-width:1000px){
+    html,body{height:auto;}
+    body{overflow:auto;display:block;}
+    .wrap{display:block;padding-bottom:72px;}
+    .layout{display:flex;flex-direction:column;min-height:0;}
+    .layout .main-col{order:1;height:auto;overflow:visible;padding-bottom:0;}
+    .layout .side-left{order:2;position:static;width:100%;height:auto;overflow:visible;padding-bottom:0;}
+    .layout .side-left .side-card{margin-bottom:12px;}
+  }
+  /* 卡片统一圆角与极轻阴影；进场只做一次淡入上浮，安静不抢戏 */
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:22px 24px;
+        margin-bottom:18px;box-shadow:var(--shadow);
+        animation:rise .5s var(--ease) both;}
+  @keyframes rise{from{opacity:0;transform:translateY(10px);}to{opacity:1;transform:none;}}
+  /* 长化学式（如 Cu(NO₃)₂、Cr₂O₇²⁻）在 390 窄屏下不能撑破列表/卡片 */
+  #parseInfo,#parseInfo ol,#parseInfo li,#parseInfo p{min-width:0;overflow-wrap:anywhere;word-break:break-word;}
+  .card h2{margin:0 0 16px;font-size:15.5px;font-weight:600;color:var(--txt);
+           display:flex;align-items:center;gap:9px;letter-spacing:.2px;}
+  .card h2::before{content:"";width:3px;height:15px;background:var(--primary);border-radius:2px;opacity:.85;}
+  /* 卡片头：标题与右侧动作（如导入照片入口）同排 */
+  .card-hd{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px;}
+  .card-hd h2{margin:0;}
+  .card-hd .sp{flex:1;}
+  label{font-size:12.5px;color:var(--muted);display:block;margin:12px 0 6px;letter-spacing:.2px;}
+  textarea{width:100%;min-height:104px;border:1px solid var(--line-strong);border-radius:10px;
+           padding:13px 15px;font-size:14px;font-family:inherit;color:var(--txt);resize:vertical;outline:none;
+           background:#fafbfa;transition:border-color .2s,box-shadow .2s,background .2s;}
+  textarea:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(32,37,36,.09);background:#fff;}
+  .row{display:flex;gap:16px;flex-wrap:wrap;}
+  /* flex-basis 用 220px 让窄屏自动换行，min-width 必须是 0 ——
+     写 min-width:220px 时容器只剩 123px，子项仍占 220px，直接撑破卡片 */
+  .row>div{flex:1 1 220px;min-width:0;}
+  input[type=text]{width:100%;border:1px solid var(--line-strong);border-radius:10px;padding:11px 14px;
+                   font-size:14px;font-family:inherit;color:var(--txt);outline:none;background:#fafbfa;
+                   transition:border-color .2s,box-shadow .2s,background .2s;}
+  input[type=text]:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(32,37,36,.09);background:#fff;}
+  .btn{background:var(--primary);color:#fff;border:none;border-radius:10px;padding:11px 28px;
+       font-size:14px;font-weight:600;letter-spacing:.3px;cursor:pointer;
+       box-shadow:0 4px 14px rgba(32,37,36,.16);
+       transition:transform .18s var(--ease),box-shadow .18s,background .18s;}
+  .btn:hover{background:var(--primary-d);transform:translateY(-1px);box-shadow:0 7px 20px rgba(32,37,36,.22);}
+  .btn:active{transform:translateY(0);}
+  .btn:disabled{opacity:.6;cursor:wait;transform:none;}
+  /* 输入卡底部操作条：样例选择 + 可选的学情诊断 + 主按钮 */
+  .q-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px;}
+  .q-bar .sp{flex:1;}
+  .samples{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);min-width:0;}
+  .samples select{max-width:280px;height:36px;padding:0 10px;font-size:12.5px;font-family:inherit;
+      color:var(--primary-d);border:1px solid var(--line-strong);border-radius:9px;background:#fff;
+      cursor:pointer;outline:none;transition:border-color .2s;}
+  .samples select:hover{border-color:var(--primary-line);}
+  .samples select:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(32,37,36,.09);}
+  /* 折叠块：把"可选""明细"这类次要信息收起来，主界面只留结论 */
+  details.fold{border:1px solid var(--line);border-radius:10px;background:#fafbfa;
+               padding:0 14px;margin-top:12px;}
+  details.fold>summary{cursor:pointer;padding:10px 0;font-size:13px;font-weight:600;
+                       color:var(--primary-d);list-style:none;user-select:none;}
+  details.fold>summary::-webkit-details-marker{display:none;}
+  details.fold>summary::before{content:"▸";display:inline-block;width:1em;margin-right:6px;
+                               color:var(--muted);transition:transform .2s var(--ease);}
+  details.fold[open]>summary::before{transform:rotate(90deg);}
+  details.fold .fold-body{padding-bottom:12px;}
+  .badge{display:inline-block;padding:3px 11px;border-radius:999px;font-size:12px;font-weight:600;letter-spacing:.2px;}
+  .badge.ok{background:#eef1ee;color:var(--ok);}
+  .badge.bad{background:#f4edec;color:var(--bad);}
+  .badge.mid{background:#f7f6f1;color:#6c6750;}
+  .warn{background:#f7f6f1;border:1px solid #e4e0cf;color:#6c6750;border-radius:10px;
+        padding:9px 13px;font-size:12.5px;margin:8px 0;}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;}
+  .chip{background:var(--primary-soft);color:var(--primary-d);border-radius:7px;padding:3px 9px;
+        font-size:12px;display:inline-block;margin:3px 5px 3px 0;}
+  /* 参考题卡片：题干长度差异很大（60~160 字），所以做成等高栅格 + 按钮贴底，
+     四张卡的"开始练习"始终在同一水平线上，不会一高一低。 */
+  .rec{border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:12px;background:#fafbfa;
+       display:flex;flex-direction:column;
+       transition:border-color .2s,transform .2s var(--ease),box-shadow .2s;}
+  .rec:hover{border-color:var(--primary-line);transform:translateY(-2px);box-shadow:var(--shadow);}
+  /* .rec 改成 flex 列之后，行内 span 会被拉伸成整条黑带，必须回退到内容宽度 */
+  .rec .kind{align-self:flex-start;font-size:11.5px;font-weight:700;color:#fff;background:var(--primary);
+             border-radius:6px;padding:3px 10px;letter-spacing:.5px;}
+  .rec h4{margin:10px 0 5px;font-size:14.5px;font-weight:600;}
+  .rec .q{font-size:13.5px;color:#4a504e;}
+  .rec .q{flex:1 1 auto;}
+  /* 「难度/时长/来源」+「为什么练」作为一组贴到卡片底部：
+     不同题干的长度差被吸收在正文区，四张卡的动作按钮因此能对齐。 */
+  .rec .meta{margin-top:auto;padding-top:8px;}
+  .rec .why{margin-top:9px;font-size:12.5px;color:var(--muted);background:var(--primary-soft);
+            border-left:3px solid var(--primary);padding:7px 11px;border-radius:0 8px 8px 0;}
+  .rec .practice-start{align-self:flex-start;}
+  .meta{font-size:12px;color:var(--muted);margin-top:4px;}
+  #vizFrame,#viz3dFrame{display:block;width:100%;height:760px;border:1px solid var(--line);border-radius:10px;
+                        background:var(--card);}
+  .hidden{display:none;}
+  /* 短面板最多占一屏，给吸顶栏留够空间；长面板仍按内容自然滚动。 */
+  .result-stage{min-width:0;min-height:var(--result-viewport,0px);display:flow-root;overflow-anchor:none;}
+  /* 面板入场：切换页签时新面板淡入 + 轻微上浮。
+   * 用一次性重放（remove class → 强制回流 → 加回），否则同一面板第二次切换不播动画。 */
+  .result-stage > .card{animation:none;}
+  .result-stage > .card.tab-enter{animation:tabRise .34s var(--ease) both;}
+  @keyframes tabRise{
+    from{opacity:0;transform:translateY(8px) scale(.996);}
+    to{opacity:1;transform:none;}
+  }
+  /* 内容块错峰上浮：只错 3 档，超过就会有"等半天才出来"的拖沓感 */
+  .result-stage > .card.tab-enter > h2,
+  .result-stage > .card.tab-enter > .grid > *,
+  .result-stage > .card.tab-enter > #parseInfo > *{
+    animation:tabItemIn .38s var(--ease) both;
+  }
+  .result-stage > .card.tab-enter > h2{animation-delay:.02s;}
+  .result-stage > .card.tab-enter > .grid > *:nth-child(1),
+  .result-stage > .card.tab-enter > #parseInfo > *:nth-child(1){animation-delay:.06s;}
+  .result-stage > .card.tab-enter > .grid > *:nth-child(2),
+  .result-stage > .card.tab-enter > #parseInfo > *:nth-child(2){animation-delay:.11s;}
+  .result-stage > .card.tab-enter > .grid > *:nth-child(n+3),
+  .result-stage > .card.tab-enter > #parseInfo > *:nth-child(n+3){animation-delay:.16s;}
+  @keyframes tabItemIn{
+    from{opacity:0;transform:translateY(6px);}
+    to{opacity:1;transform:none;}
+  }
+  /* iframe 类面板（交互可视化 / 三维动态视图）不做子元素错峰：
+   * 内容是跨文档的，外壳只负责整体淡入，避免"外框先亮、画布后到"的割裂。 */
+  .result-stage > .card.tab-enter > iframe,
+  .result-stage > .card.tab-enter > .v3d-stage{animation:none;}
+  body .result-tabs{position:sticky;top:0;z-index:5;display:flex;flex-wrap:nowrap;overflow-x:auto;
+    gap:4px;padding:4px;margin:0 0 14px;background:var(--bg);border:1px solid var(--line);border-radius:12px;
+    scrollbar-width:thin;overscroll-behavior-x:contain;}
+  .result-tabs .tab{flex:1 0 auto;min-height:44px;padding:8px 12px;border-radius:8px;white-space:nowrap;}
+  .result-tabs .tab:focus-visible{outline-offset:-3px;}
+  /* 激活态从"瞬间换底色"改成"底色淡入 + 文字上浮一点点"，
+   * 配合下方 JS 的指示块滑动，切换时眼睛能跟住。 */
+  /* 激活态不再由 tab 自己画背景，改由一个绝对定位的滑块承担 ——
+   * 这样才能让"黑块"从旧位置平滑移到新位置，而不是原地消失再出现。 */
+  .result-tabs{position:relative;}
+  .result-tabs .tab{position:relative;z-index:1;
+    transition:color .26s var(--ease);}
+  .result-tabs .tab.active{color:var(--bg);}
+  .result-tabs .tab.active:focus-visible{outline-color:var(--bg);}
+  .result-tabs .tab::after{display:none;}
+  /* 滑块：位置/尺寸由 JS 按激活 tab 实测写入 */
+  .result-tabs .tabs-pill{position:absolute;top:4px;left:0;height:44px;width:0;
+    border-radius:8px;background:var(--primary);z-index:0;pointer-events:none;
+    transition:transform .36s var(--ease),width .36s var(--ease),opacity .2s;
+    will-change:transform,width;}
+  /* 首次定位前先藏起来，避免从左上角"飞"过来 */
+  .result-tabs .tabs-pill.no-anim{transition:none;}
+  .result-tabs .tabs-pill.hidden-pill{opacity:0;}
+  /* 图标容器：页签文字前的字形（▣ 类符号）。切换时做一次"抬起—落下"。 */
+  .result-tabs .tab .tab-ico{display:inline-block;width:14px;height:14px;flex:none;
+    margin-right:6px;vertical-align:-2px;
+    transition:transform .28s var(--ease),opacity .22s var(--ease);}
+  .result-tabs .tab.active .tab-ico{animation:tabIcoPop .42s var(--ease) both;}
+  @keyframes tabIcoPop{
+    0%{transform:translateY(0) scale(1);}
+    38%{transform:translateY(-2px) scale(1.14);}
+    100%{transform:translateY(0) scale(1);}
+  }
+  /* 切换瞬间给页签条一个极轻的"呼吸"，提示这里发生了变化 */
+  .result-tabs.tabs-pulse{animation:tabsPulse .34s var(--ease) both;}
+  @keyframes tabsPulse{
+    0%{border-color:var(--line);}
+    45%{border-color:var(--primary-line);}
+    100%{border-color:var(--line);}
+  }
+  @media(prefers-reduced-motion:reduce){
+    .result-stage > .card.tab-enter,
+    .result-stage > .card.tab-enter > h2,
+    .result-stage > .card.tab-enter > .grid > *,
+    .result-stage > .card.tab-enter > #parseInfo > *,
+    .result-tabs .tab.active .tab-ico,
+    .result-tabs.tabs-pulse{animation:none!important;}
+    .result-tabs .tab,.result-tabs .tab .tab-ico,
+    .result-tabs .tabs-pill,
+    .nav-btn,.hd-nav .nav-pill{transition:none!important;}
+  }
+  #result.general-result .result-stage{display:none;}
+  #recList{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));}
+  @media(max-width:1000px){
+    html{overflow-x:clip;}
+    body{overflow:visible;overflow-x:clip;}
+    body .result-tabs{top:var(--topbar-h,0px);}
+  }
+  @media(max-width:400px){
+    .result-tabs .tab{padding-inline:8px;}
+    .result-tabs .tab .tab-ico{width:12px;height:12px;margin-right:4px;}
+  }
+  /* ---------- 练习页（AI 出题 / 四维参考题 → 开始练习） ----------
+   * 早先这里是一张 760px 居中的孤立白卡：没有卡片头、没有元信息、标题还被
+   * focus() 顶出一圈黑色描边，和整站的"卡片头 + 左信息右内容"完全两套语言，
+   * 所以点进来很突兀。现在改成与笔记页同构：一个 .card 承载卡片头，
+   * 内部左右两栏（题干/作答 + 题卡信息），用站点既有的 chip / kv / fold 语言表达。 */
+  #view-practice .card{animation:none;}
+  .practice-panel{padding-bottom:24px;}
+  .practice-panel .card-hd{margin-bottom:6px;}
+  .practice-crumb{font-size:12px;color:var(--muted);letter-spacing:.2px;margin:0 0 4px;}
+  .practice-crumb b{color:var(--primary-d);font-weight:600;}
+  .practice-grid{display:grid;grid-template-columns:minmax(0,1fr) 268px;gap:16px 20px;align-items:start;}
+  .practice-main{min-width:0;}
+  .practice-side{min-width:0;}
+  .practice-kicker{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:2px;}
+  .practice-kind{font-size:11.5px;font-weight:700;letter-spacing:.4px;color:#fff;background:var(--primary);
+    border-radius:6px;padding:3px 10px;}
+  .practice-src{font-size:11.5px;color:var(--primary-d);background:var(--primary-soft);
+    border:1px solid var(--primary-line);border-radius:999px;padding:2px 9px;}
+  .practice-title{font-size:17px;font-weight:600;line-height:1.5;color:var(--primary-d);
+    margin:9px 0 0;letter-spacing:.2px;overflow-wrap:anywhere;}
+  /* 标题会 receive focus（切页时把焦点交给它，读屏才播报），但焦点环画在这圈标题上
+     就是一圈突兀的黑框，所以只留键盘可见的极细描边。 */
+  .practice-title:focus,.practice-title:focus-visible{outline:none;}
+  .practice-title:focus{padding-left:9px;border-left:3px solid var(--primary);}
+  .practice-stem{margin-top:14px;background:#fafbfa;border:1px solid var(--line);border-radius:11px;
+    padding:14px 16px;}
+  .practice-label{font-size:11.5px;font-weight:600;letter-spacing:.6px;color:var(--muted);margin:0 0 6px;}
+  .practice-copy,.practice-card .q{white-space:pre-wrap;overflow-wrap:anywhere;}
+  .practice-copy{line-height:1.9;margin:0;font-size:14px;color:var(--txt);}
+  .practice-ask{margin-top:16px;}
+  .practice-ask>.practice-label{margin-bottom:8px;}
+  .practice-panel fieldset{border:0;margin:0;padding:0;min-inline-size:0;}
+  .practice-panel legend{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;}
+  .practice-choice{display:flex;align-items:flex-start;gap:10px;margin:0 0 8px;padding:11px 13px;min-height:44px;
+    border:1px solid var(--line-strong);border-radius:10px;cursor:pointer;color:var(--txt);
+    background:#fff;font-size:13.8px;line-height:1.75;transition:border-color .18s,background .18s;}
+  .practice-choice:hover{border-color:var(--primary-line);background:#fbfcfb;}
+  .practice-choice:focus-within,.practice-choice:has(input:checked){border-color:var(--primary);background:var(--primary-soft);}
+  .practice-choice input{flex:none;margin:6px 0 0;accent-color:var(--primary);}
+  .practice-choice b{color:var(--primary-d);margin-right:2px;}
+  .practice-panel textarea{display:block;width:100%;min-height:132px;margin:0;font-size:14px;line-height:1.8;}
+  .practice-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:16px;}
+  .practice-actions .btn{padding:10px 24px;font-size:13.5px;}
+  .practice-actions .btn.ghost{background:#fff;color:var(--primary-d);border:1px solid var(--line-strong);
+    box-shadow:none;}
+  .practice-actions .btn.ghost:hover{background:var(--primary-soft);border-color:var(--primary-line);}
+  .practice-actions .sp{flex:1;}
+  .practice-note{font-size:12px;color:var(--muted);line-height:1.7;margin:10px 0 0;}
+  .practice-answer{margin-top:16px;padding:15px 17px;border:1px solid var(--primary-line);border-radius:11px;
+    background:#f7f8f7;animation:fade .3s var(--ease) both;}
+  .practice-answer h3{margin:0 0 8px;font-size:13px;font-weight:600;color:var(--primary-d);
+    display:flex;align-items:center;gap:8px;letter-spacing:.2px;}
+  .practice-answer h3::before{content:"";width:3px;height:12px;background:var(--primary);border-radius:2px;opacity:.85;}
+  .practice-answer .practice-copy{font-size:13.5px;}
+  .practice-exp{margin:10px 0 0;padding-top:10px;border-top:1px dashed var(--line);
+    font-size:13px;line-height:1.85;color:#4a504e;overflow-wrap:anywhere;}
+  .practice-card{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;
+    margin-bottom:14px;}
+  .practice-card h3{margin:0 0 10px;font-size:13px;font-weight:600;color:var(--primary-d);
+    display:flex;align-items:center;gap:7px;letter-spacing:.2px;}
+  .practice-card h3::before{content:"";width:3px;height:13px;background:var(--primary);border-radius:2px;opacity:.85;}
+  .practice-kv{display:flex;justify-content:space-between;gap:10px;padding:6px 0;font-size:12.5px;
+    border-bottom:1px dashed var(--line);}
+  .practice-kv:last-child{border-bottom:none;}
+  .practice-kv span{color:var(--muted);}
+  .practice-kv b{color:var(--primary-d);font-weight:600;text-align:right;}
+  .practice-kps{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px;}
+  .practice-kp{font-size:11.5px;padding:2px 9px;border-radius:999px;color:var(--ok);
+    background:rgba(83,106,92,.08);border:1px solid rgba(83,106,92,.2);}
+  .practice-side .practice-note{margin-top:10px;}
+  .practice-back,.practice-start{display:inline-flex;align-items:center;min-height:36px;color:var(--primary-d);
+    font-weight:600;font-size:13px;}
+  .practice-start{margin-top:4px;padding:4px 12px;border:1px solid var(--primary-line);border-radius:9px;
+    background:#fafbfa;text-decoration:none;transition:background .18s,border-color .18s;}
+  .practice-start:hover{background:var(--primary-soft);border-color:var(--primary);}
+  .practice-link{color:var(--primary-d);text-underline-offset:3px;}
+  .practice-panel :is(a,button,textarea,input):focus-visible{outline:2px solid var(--primary);outline-offset:2px;}
+  .practice-empty{padding:30px 12px;text-align:center;color:var(--muted);font-size:13.5px;}
+  @media(max-width:1100px){
+    /* 窄屏单列：题目必须排第一，信息卡跟在后面。
+       早先给 .practice-side 写了 order:-1，结果手机上先看到"题目信息"再看题干。 */
+    .practice-grid{grid-template-columns:minmax(0,1fr);}
+  }
+  @media(max-width:640px){
+    .practice-title{font-size:16px;}
+    .practice-actions .btn{flex:1 1 46%;}
+    .practice-actions .sp{display:none;}
+  }
+  .general-answer{white-space:pre-wrap;overflow-wrap:anywhere;}
+  .general-answer{white-space:pre-wrap;overflow-wrap:anywhere;}
+  .general-steps{overflow-wrap:anywhere;white-space:pre-line;}
+  /* 错误条：早先用 alert 弹 "解析失败：xxx\\n堆栈"，学生看不懂 */
+  .errbox{background:#f5edec;border:1px solid #e3cfcc;color:#7d514c;border-radius:12px;
+      padding:12px 15px;font-size:13px;margin:0 0 18px;display:flex;gap:10px;align-items:flex-start;
+      animation:rise .4s var(--ease) both;}
+  .errbox .wi{flex:0 0 auto;width:19px;height:19px;border-radius:50%;background:var(--bad);color:#fff;
+      font-size:12.5px;font-weight:700;line-height:19px;text-align:center;margin-top:2px;}
+  .errbox.ok{background:#eef1ee;border-color:#d3ddd4;color:var(--ok);}
+  .errbox.ok .wi{background:var(--ok);}
+  /* .errbox 自带 display:flex，会盖掉上面那条 .hidden；不单独写就永远挂着一条空红条 */
+  .errbox.hidden{display:none;}
+  /* 验真明细表在窄屏横向滚动，而不是把四列压成竖条 */
+  .checks-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;
+               scrollbar-width:thin;scrollbar-color:transparent transparent;}
+  .checks-wrap:hover{scrollbar-color:rgba(32,37,36,.24) transparent;}
+  .checks-wrap::-webkit-scrollbar{height:6px;width:6px;background:transparent;}
+  .checks-wrap::-webkit-scrollbar-track,.checks-wrap::-webkit-scrollbar-corner{background:transparent;}
+  .checks-wrap::-webkit-scrollbar-thumb{background:transparent;border-radius:3px;}
+  .checks-wrap:hover::-webkit-scrollbar-thumb{background:rgba(32,37,36,.24);}
+  .checks-wrap table{min-width:480px;}
+  /* 页签：胶囊式指示器在选项之间滑动，切换时内容淡入 */
+  .tabs{display:flex;gap:4px;margin:0 0 14px;border-bottom:1px solid var(--line);flex-wrap:wrap;}
+  /* 页签是 <button>，要抹掉浏览器默认的按钮外观，只保留原来的文字页签视觉 */
+  .tab{position:relative;padding:9px 18px;cursor:pointer;font-size:13.5px;color:var(--muted);
+       background:none;border:0;font-family:inherit;line-height:inherit;
+       border-radius:10px 10px 0 0;transition:color .22s,background .22s;letter-spacing:.2px;}
+  .tab:focus-visible{outline:2px solid var(--primary);outline-offset:2px;}
+  .tab::after{content:"";position:absolute;left:18px;right:18px;bottom:-1px;height:2px;
+       background:var(--primary);border-radius:2px;transform:scaleX(0);transform-origin:center;
+       transition:transform .28s var(--ease);}
+  .tab:hover{color:var(--primary-d);background:rgba(32,37,36,.04);}
+  .tab.active{color:var(--primary-d);font-weight:600;}
+  .tab.active::after{transform:scaleX(1);}
+  .tab-panel{animation:fade .32s var(--ease) both;}
+  @keyframes fade{from{opacity:0;transform:translateY(6px);}to{opacity:1;transform:none;}}
+  .info-block{margin-top:8px;font-size:13.5px;}
+  .info-block b{color:var(--primary-d);font-weight:600;}
+  .info-block .box{background:#f4f6f5;border:1px solid var(--line);border-radius:9px;padding:11px 14px;margin-top:5px;}
+  /* 概览里的关键数值：四格定义列表，比一整段文字好扫 */
+  .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px 18px;margin-top:12px;}
+  .kv>div{min-width:0;}
+  .kv .k{font-size:11.5px;color:var(--muted);letter-spacing:.3px;}
+  .kv .v{font-size:13.5px;color:var(--txt);font-weight:600;margin-top:1px;word-break:break-word;}
+  .equation{font-size:14px;font-weight:600;color:var(--primary-d);word-break:break-word;
+            background:#f4f6f5;border:1px solid var(--line);border-radius:9px;padding:10px 13px;margin-top:12px;}
+  /* 图片导入区：原来是整张卡的大虚线框，占了首屏一半。
+     现在收成题目卡右上角的一条入口，主体动作（输入题目）回到第一位。 */
+  .ocr-zone{display:flex;align-items:center;gap:10px;flex:0 0 auto;
+            border:1.5px dashed var(--primary-line);border-radius:11px;padding:8px 14px;
+            background:#fafbfa;cursor:pointer;
+            transition:background .25s,border-color .25s;}
+  .ocr-zone:hover,.ocr-zone.drag{background:var(--primary-soft);border-color:var(--primary);}
+  .ocr-zone .ic{font-size:17px;line-height:1;opacity:.75;}
+  .ocr-zone .t1{font-size:12.5px;color:var(--primary-d);font-weight:600;line-height:1.35;}
+  .ocr-zone .t2{font-size:11px;color:var(--muted);line-height:1.35;}
+  @media(max-width:520px){ .ocr-zone .t2{display:none;} }
+  .ocr-preview{display:none;align-items:center;gap:14px;margin-top:12px;background:#f4f6f5;
+               border:1px solid var(--line);border-radius:10px;padding:10px 12px;
+               animation:fade .3s var(--ease) both;}
+  .ocr-preview.show{display:flex;}
+  .ocr-preview img{max-width:130px;max-height:80px;border-radius:8px;border:1px solid var(--line);}
+  .ocr-preview .info{flex:1;font-size:12.5px;color:var(--muted);min-width:0;}
+  .ocr-preview .info code{display:block;background:#fff;border:1px solid var(--line);border-radius:8px;padding:7px 10px;margin-top:5px;
+      color:var(--primary-d);white-space:pre-wrap;overflow-wrap:anywhere;max-height:12em;overflow:auto;font-size:12px;
+      scrollbar-width:thin;scrollbar-color:transparent transparent;}
+  .ocr-preview .info code:hover{scrollbar-color:rgba(32,37,36,.24) transparent;}
+  .ocr-preview .info code::-webkit-scrollbar{width:6px;height:6px;background:transparent;}
+  .ocr-preview .info code::-webkit-scrollbar-thumb{background:transparent;border-radius:3px;}
+  .ocr-preview .info code:hover::-webkit-scrollbar-thumb{background:rgba(32,37,36,.24);}
+  .ocr-bar{height:4px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:10px;display:none;}
+  .ocr-bar.show{display:block;}
+  .ocr-bar i{display:block;height:100%;background:var(--primary);width:0;transition:width .3s var(--ease);border-radius:3px;}
+  .ocr-status{font-size:12px;color:var(--muted);margin-top:8px;display:none;}
+  .ocr-status.show{display:block;}
+  @media(max-width:640px){
+    .hd-in{padding:10px 14px;gap:8px;flex-wrap:wrap;}
+    /* 主导航在手机上不能隐藏：它是四个主视图唯一的入口。
+       压缩成四个等宽小胶囊，换行到第二行，点击目标仍有 36px 高。 */
+    .hd-nav{order:3;width:100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;
+            position:relative;}
+    .nav-btn{padding:9px 4px;font-size:12px;text-align:center;border-radius:8px;}
+    header p{display:none;}
+    /* 手机退回整页滚动，底部要留出滚动余量 */
+    .wrap{padding:16px 14px 72px;}
+    header h1{font-size:16px;}
+    .mode{font-size:11px;padding:3px 10px;}
+    #vizFrame,#viz3dFrame{height:600px;}
+    .card{padding:18px 15px;}
+  }
+  /* 页签在窄屏用四等分，否则「结构化解析」会被截断成两行 */
+  @media(max-width:560px){
+    .tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:4px;
+        border:1px solid var(--line);border-radius:12px;background:#fff;border-bottom:1px solid var(--line);}
+    .tab{padding:9px 3px;font-size:12px;text-align:center;border-radius:8px;margin-bottom:0;letter-spacing:0;}
+    .tab::after{left:14px;right:14px;bottom:0;}
+    .tab.active{background:var(--primary);color:#fff;}
+    .card h2{font-size:15px;}
+    .q-bar .sp{display:none;}
+    .q-bar .btn{width:100%;}
+    .samples{width:100%;}
+    .samples select{flex:1;max-width:none;}
+    /* 验真表四列在手机上必须 480px 才能读，靠横向滑动看全：
+       右侧留一道渐隐，提示"右边还有内容" */
+    .checks-wrap{position:relative;
+        background:linear-gradient(to left, rgba(32,37,36,.10), rgba(32,37,36,0) 22px) right / 22px 100% no-repeat;}
+  }
+  /* ---------- AI 接入（现在是与解析同级的主视图，不再是右栏折叠卡） ---------- */
+  /* 状态徽章：标题右侧显示"未启用 / 已启用 · 模型名" */
+  .card-hd .st{font-size:11.5px;border-radius:999px;padding:3px 10px;font-weight:600;letter-spacing:.2px;
+               background:#f0f1f0;color:var(--muted);white-space:nowrap;}
+  .card-hd .st.on{background:#eef1ee;color:var(--ok);}
+  .card-hd .st.err{background:#f4edec;color:var(--bad);}
+  .ai-hint,.hint{font-size:12.5px;color:var(--muted);line-height:1.7;margin:14px 0 0;
+                 background:#f7f8f7;border-left:3px solid var(--primary-line);padding:10px 13px;border-radius:0 8px 8px 0;}
+  .hint b{color:var(--primary-d);}
+  .ai-grid{display:grid;grid-template-columns:1.3fr 1fr;gap:14px 18px;margin-top:16px;}
+  .ai-grid.wide{grid-template-columns:1fr;}
+  .ai-grid>div{min-width:0;}
+  #view-ai label{margin-top:0;}
+  #view-ai input[type=text],#view-ai input[type=password],#view-ai select{width:100%;border:1px solid var(--line-strong);
+      border-radius:10px;padding:10px 13px;font-size:13.5px;font-family:inherit;color:var(--txt);outline:none;
+      background:#fafbfa;transition:border-color .2s,box-shadow .2s,background .2s;}
+  #view-ai select{cursor:pointer;appearance:none;-webkit-appearance:none;
+      background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+      background-position:calc(100% - 18px) 50%,calc(100% - 13px) 50%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;}
+  #view-ai input:focus,#view-ai select:focus{border-color:var(--primary);box-shadow:0 0 0 3px rgba(32,37,36,.09);background:#fff;}
+  .ai-switch{display:flex;align-items:center;gap:10px;margin-top:16px;font-size:13.5px;}
+  .ai-switch input{width:16px;height:16px;accent-color:var(--primary);cursor:pointer;}
+  .ai-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:18px;}
+  .ai-actions .btn{margin-top:0;padding:10px 22px;font-size:13.5px;}
+  .ai-actions .btn.ghost{background:#fff;color:var(--primary-d);border:1px solid var(--line-strong);box-shadow:none;}
+  .ai-actions .btn.ghost:hover{background:var(--primary-soft);border-color:var(--primary-line);}
+  .ai-actions .btn:disabled{opacity:.55;cursor:wait;}
+  .ai-msg{font-size:12.5px;line-height:1.65;margin-top:14px;padding:10px 13px;border-radius:9px;display:none;
+          word-break:break-word;}
+  .ai-msg.show{display:block;}
+  .ai-msg.ok{background:#eef1ee;color:var(--ok);border:1px solid #d3ddd4;}
+  .ai-msg.bad{background:#f5edec;color:#7d514c;border:1px solid #e3cfcc;}
+  .ai-msg.wait{background:#f7f8f7;color:var(--muted);border:1px solid var(--line);}
+  .ai-msg.wait::before{content:"";display:inline-block;width:10px;height:10px;margin-right:7px;
+      border:2px solid var(--line-strong);border-top-color:var(--primary);border-radius:50%;
+      animation:aiSpin .8s linear infinite;vertical-align:-1px;}
+  .src-tag{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.3px;border-radius:5px;
+           padding:2px 8px;vertical-align:1px;margin-left:8px;}
+  .src-tag.ai{background:#eceaf3;color:#5a5177;}
+  .src-tag.local{background:var(--primary-soft);color:var(--primary-d);}
+  /* 结果页里的 AI 增强区：只有启用后才渲染，离线时 .ai-block 根本不存在 */
+  .ai-block{margin-top:14px;padding:14px 16px;border:1px solid var(--line);border-radius:11px;background:#fbfcfb;}
+  .ai-block-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px;font-size:13.5px;}
+  .ai-block-head .meta{font-size:12px;color:var(--muted);}
+  .ai-loading{font-size:13px;color:var(--muted);padding:10px 0;display:flex;align-items:center;gap:8px;}
+  .ai-loading::before{content:"";width:12px;height:12px;border:2px solid var(--line-strong);
+    border-top-color:var(--primary);border-radius:50%;animation:aiSpin .8s linear infinite;}
+  @keyframes aiSpin{to{transform:rotate(360deg);}}
+  .ai-result{font-size:13.5px;line-height:1.75;margin-top:12px;}
+  .ai-sum{background:#fff;border:1px solid var(--line);border-left:3px solid var(--primary);border-radius:8px;
+    padding:10px 13px;color:var(--txt);}
+  .ai-steps{margin:12px 0 0;padding-left:20px;}
+  .ai-steps li{margin-bottom:9px;}
+  .ai-steps li b{color:var(--primary-d);}
+  .ai-steps li div{color:var(--muted);font-size:12.8px;}
+  /* 只有正文没有标题的步骤：不要缩进成第二层，按普通正文排 */
+  .ai-steps li .ai-step-text{margin:0;color:var(--txt);font-size:13px;line-height:1.75;}
+  /* 标题为空时不画空的 <b>（那会挤出一行空白） */
+  .ai-steps li b:empty{display:none;}
+  .ai-line{margin-top:8px;font-size:13px;}
+  /* AI 出的题与本地「四维参考题」用同一套卡片语言：
+     早先这里是虚线分隔的裸文本，点进去的按钮也跟别处不一样，观感上像另一个产品。 */
+  .ai-q{border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-top:12px;background:#fafbfa;
+    display:flex;flex-direction:column;}
+  .ai-q .kind{align-self:flex-start;display:inline-block;font-size:11px;font-weight:700;padding:2px 9px;
+    border-radius:6px;background:var(--primary-soft);color:var(--primary-d);margin:0 0 8px;
+    border:1px solid var(--primary-line);letter-spacing:.3px;}
+  .ai-q b{display:block;font-size:14px;color:var(--primary-d);margin-bottom:6px;line-height:1.5;}
+  .ai-q .q{font-size:13.5px;line-height:1.8;color:#4a504e;flex:1 1 auto;}
+  .ai-q .meta{margin-top:auto;padding-top:8px;}
+  .ai-q .practice-start{align-self:flex-start;}
+  .ai-q .why{margin-top:9px;font-size:12.5px;color:var(--muted);background:var(--primary-soft);
+    border-left:3px solid var(--primary);padding:7px 11px;border-radius:0 8px 8px 0;}
+  @media(max-width:640px){
+    .ai-grid{grid-template-columns:1fr;}
+  }
+  /* ---------- 三维视图：全屏按钮 ----------
+   * 按钮浮在画面右上角，半透明白底 + 细边框，与整站"墨色极简"同一套语言；
+   * 全屏时 iframe 铺满整屏，模板内部按宽屏重新排成「画布 + 知识点栏」两列 ——
+   * 缩放/播放控件与右侧知识点解释都原样保留，不需要另做一套全屏界面。 */
+  .v3d-stage{position:relative;}
+  /* 位置由 JS 按「自动旋转」对齐（见 v3dPlaceFsButton），这里的 top/right 只是兜底。
+   * 观感刻意做成三维模板右列控件（⟳ 自动旋转 / ⌖ 复位视角 …）的同一套：
+   * 白底 + 1px 发丝边框 + 9px 圆角 + 12px 字 + 极轻阴影。
+   * 之前用的是「大号胶囊 + 双层重阴影 + 毛玻璃」，比旁边那列按钮重得多，
+   * 在一片留白里像个外来浮层 —— 这才是"突兀"的来源，而不是位置。 */
+  .v3d-fs{position:absolute;top:10px;right:10px;z-index:3;display:inline-flex;align-items:center;gap:6px;
+    height:33px;padding:0 12px;font-family:inherit;font-size:12px;font-weight:500;letter-spacing:.2px;
+    color:var(--primary-d);background:#fff;border:1px solid var(--line-strong);
+    border-radius:9px;cursor:pointer;
+    box-shadow:0 2px 10px rgba(20,25,24,.06);
+    transition:background .18s,border-color .18s,box-shadow .18s,transform .18s var(--ease);}
+  /* 悬停与三维模板右列按钮同一套反馈：轻微上浮 + 底色变化 */
+  .v3d-fs:hover{background:#f2f4f3;border-color:var(--primary-line);transform:translateY(-1px);
+    box-shadow:0 3px 14px rgba(20,25,24,.09);}
+  .v3d-fs:active{background:#eceeec;box-shadow:0 1px 6px rgba(20,25,24,.06);}
+  .v3d-fs:focus-visible{outline:2px solid var(--primary);outline-offset:2px;}
+  .v3d-fs[hidden]{display:none;}
+  /* 图标用 1.4px 细描边 SVG：字符符号在不同字体下粗细不一，容易比旁边那列控件“重” */
+  .v3d-fs .ico{width:13px;height:13px;flex:none;display:block;opacity:.72;}
+  /* 全屏态：去掉圆角与边框，画面顶到四边 */
+  .v3d-stage:fullscreen{background:#fff;width:100%;height:100%;overflow:hidden;}
+  .v3d-stage:fullscreen #viz3dFrame{width:100%;height:100% !important;border:none;border-radius:0;}
+  /* 全屏态的位置同样由 JS 算（对齐自动旋转），这里只保证底色不透明、与普通态一致 */
+  .v3d-stage:fullscreen .v3d-fs{background:#fff;}
+  /* 老内核带前缀的那一套（Chrome <71 / Safari） */
+  .v3d-stage:-webkit-full-screen{background:#fff;width:100%;height:100%;overflow:hidden;}
+  .v3d-stage:-webkit-full-screen #viz3dFrame{width:100%;height:100% !important;border:none;border-radius:0;}
+  .v3d-note{padding:26px 8px;text-align:center;line-height:1.9;color:var(--muted);font-size:13.5px;}
+  .v3d-note[hidden]{display:none;}
+  @media(max-width:640px){
+    .v3d-fs{height:30px;padding:0 10px;font-size:11.5px;}
+    .v3d-fs .ico{font-size:11px;}
+  }
+
+  /* ---------- 新手教程：spotlight 高亮引导 ----------
+   * 遮罩不用 clip-path（Safari/旧内核表现不一致），改成 4 块 div 拼出中间的洞：
+   *   上块（通宽）｜左块 + 洞 + 右块｜下块（通宽）
+   * 洞的位置由 JS 按目标元素实时算，因此能跟着元素走、也能做过渡动画。 */
+  .side-guide .sg-lead{margin:0 0 10px;font-size:12.5px;color:var(--muted);line-height:1.65;}
+  .sg-open{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;cursor:pointer;
+    font-family:inherit;text-align:left;background:var(--primary-soft);border:1px solid var(--primary-line);
+    border-radius:10px;color:var(--primary-d);
+    transition:background .18s,border-color .18s,transform .18s var(--ease);}
+  .sg-open:hover{background:#e4e7e4;border-color:var(--primary);transform:translateY(-1px);}
+  .sg-open:active{transform:translateY(0);}
+  .sg-open:focus-visible{outline:2px solid var(--primary);outline-offset:2px;}
+  .sg-ico{flex:none;width:26px;height:26px;border-radius:8px;background:var(--primary);color:#fff;
+    display:flex;align-items:center;justify-content:center;font-size:14px;line-height:1;}
+  .sg-txt{min-width:0;display:flex;flex-direction:column;gap:2px;}
+  .sg-txt b{font-size:13px;font-weight:600;}
+  .sg-txt i{font-style:normal;font-size:11.5px;color:var(--muted);}
+
+  /* 整层容器：不拦截事件（否则没法点被高亮的元素），子元素各自设置 */
+  .tour-layer{position:fixed;inset:0;z-index:9000;pointer-events:none;}
+  .tour-layer[hidden]{display:none;}
+  /* 单层 SVG 遮罩：一个元素、一个 alpha，永远不可能像 4 块 div 那样叠出重影。
+     洞是一个 <rect> 从 mask 里挖掉，位置由 JS 直接改属性，不做 CSS 过渡
+     （SVG 属性过渡在各浏览器上表现不一，改为 JS 里逐帧插值更可控）。 */
+  .tour-veil{position:absolute;inset:0;width:100%;height:100%;pointer-events:auto;display:block;}
+  /* 洞的边框光圈：只做视觉提示，不挡点击 */
+  /* 光圈的位移由 JS 与洞同步逐帧设置，这里不要写 transition ——
+     否则两套动画（JS 插值 + CSS 过渡）节奏不一致，过渡期间光圈会"脱队"。 */
+  .tour-ring{position:absolute;pointer-events:none;border-radius:12px;
+    box-shadow:0 0 0 3px rgba(255,255,255,.9),0 0 0 7px rgba(32,37,36,.22),0 12px 40px rgba(0,0,0,.30);
+    transition:opacity .2s;animation:tourPulse 1.8s ease-in-out infinite;}
+  .tour-ring[hidden]{display:none;}
+  @keyframes tourPulse{
+    0%,100%{box-shadow:0 0 0 3px rgba(255,255,255,.9),0 0 0 7px rgba(32,37,36,.22),0 12px 40px rgba(0,0,0,.30);}
+    50%{box-shadow:0 0 0 3px rgba(255,255,255,1),0 0 0 11px rgba(32,37,36,.14),0 12px 40px rgba(0,0,0,.30);}
+  }
+
+  /* 气泡 */
+  .tour-bubble{position:absolute;width:min(400px,calc(100vw - 32px));pointer-events:auto;
+    background:#fff;border:1px solid var(--line-strong);border-radius:14px;
+    box-shadow:0 18px 50px rgba(10,14,13,.30),0 2px 8px rgba(10,14,13,.12);
+    transition:left .3s var(--ease),top .3s var(--ease),opacity .2s;animation:tourFade .22s var(--ease) both;}
+  .tour-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 16px 0;}
+  .tour-step{font-size:11.5px;font-weight:700;letter-spacing:.4px;color:var(--muted);}
+  .tour-x{flex:none;width:26px;height:26px;border-radius:8px;border:1px solid var(--line-strong);
+    background:#fff;color:var(--muted);font-size:15px;line-height:1;cursor:pointer;font-family:inherit;
+    transition:background .15s,color .15s,border-color .15s;}
+  .tour-x:hover{background:#f2f4f3;color:var(--primary-d);border-color:var(--primary-line);}
+  .tour-x:focus-visible{outline:2px solid var(--primary);outline-offset:2px;}
+  .tour-title{margin:6px 16px 0;font-size:16px;font-weight:600;color:#1b201f;line-height:1.45;}
+  .tour-body{padding:10px 16px 0;font-size:13px;line-height:1.75;color:var(--txt);
+    max-height:min(46vh,300px);overflow-y:auto;}
+  .tour-body p{margin:0 0 9px;}
+  .tour-body p:last-child{margin-bottom:0;}
+  .tour-body b{color:var(--primary-d);}
+  .tour-body ul{margin:5px 0 9px;padding-left:18px;}
+  .tour-body li{margin:4px 0;}
+  .tour-body code{font-family:Consolas,"Courier New",monospace;font-size:12px;background:#f2f4f3;
+    padding:1px 6px;border-radius:5px;color:var(--primary-d);}
+  .tour-tip{margin-top:9px;padding:8px 11px;border-radius:8px;background:#f7f8f7;
+    border-left:3px solid var(--primary-line);font-size:12px;color:#5a625f;line-height:1.65;}
+  .tour-ft{display:flex;align-items:center;gap:10px;padding:12px 16px 14px;flex-wrap:wrap;}
+  .tour-dontask{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);
+    cursor:pointer;margin-right:auto;}
+  .tour-dontask input{width:13px;height:13px;accent-color:var(--primary);cursor:pointer;}
+  .tour-nav{display:flex;gap:7px;}
+  .tour-btn{min-height:34px;padding:6px 14px;font-size:12.5px;font-family:inherit;font-weight:600;
+    border:1px solid var(--line-strong);border-radius:8px;background:#fff;color:var(--primary-d);
+    cursor:pointer;transition:background .15s,border-color .15s,color .15s;}
+  .tour-btn:hover{background:var(--primary-soft);border-color:var(--primary-line);}
+  .tour-btn.primary{background:var(--primary);border-color:var(--primary);color:#fff;}
+  .tour-btn.primary:hover{background:var(--primary-d);border-color:var(--primary-d);}
+  .tour-btn:disabled{opacity:.4;cursor:not-allowed;}
+  /* 等待目标渲染出来时（如刚触发解析）在标题下显示一句提示 */
+  .tour-bubble.is-waiting .tour-title::after{content:" · 正在准备页面…";font-size:12px;font-weight:400;
+    color:var(--muted);}
+  .tour-btn:focus-visible{outline:2px solid var(--primary);outline-offset:2px;}
+  @keyframes tourFade{from{opacity:0;transform:translateY(6px);}to{opacity:1;transform:none;}}
+
+  /* 被高亮的元素：抬到遮罩之上，并且能点 */
+  .tour-target{position:relative!important;z-index:9100!important;}
+  @media(max-width:560px){
+    .tour-bubble{width:calc(100vw - 24px);}
+    .tour-body{max-height:34vh;}
+  }
+  @media(prefers-reduced-motion:reduce){
+    .tour-ring{animation:none;}
+    .tour-ring,.tour-bubble,.tour-veil{transition:none;}
+  }
+
+  /* ============================================================
+   * 字号收敛：全站只用 4 档 —— 18 / 15 / 13.5 / 12
+   * 改之前散落 25 种字号（11 / 11.5 / 12 / 12.5 / 12.8 / 13 / 13.5 /
+   * 13.8 / 14 / 14.5 / 15 / 15.5 / 16 / 17 …），相邻档常常只差 0.5px，
+   * 眼睛分辨不出，等于没有层级 —— 页面于是"看起来什么字都一样重"。
+   * 现在统一收口：18=页面标题，15=卡片标题，13.5=正文，12=辅助。
+   * 新加样式请只用这四档，别再引入新的中间值。
+   * ============================================================ */
+  header h1,.practice-title{font-size:18px;}
+  .card h2,.side-card h3,.rec h4{font-size:15px;}
+  textarea,input[type=text],.btn,.tab,.rec .q,.equation,.info-block,.result-tabs .tab,
+  #view-ai input[type=text],#view-ai input[type=password],#view-ai select,
+  .practice-copy,.practice-choice,.practice-panel textarea,.ai-result,
+  details.fold>summary,.general-answer,.ai-steps li{font-size:13.5px;}
+  header p,.nav-btn,.mode,.side-card p,.side-card ol,.side-card ul,.side-kv,
+  .side-note,label,.samples,.samples select,.warn,
+  .chip,.rec .kind,.rec .why,.meta,.practice-crumb,.practice-kind,.practice-src,
+  .practice-label,.practice-note,.practice-kv,.practice-kp,.badge,.hint,
+  .ai-hint,.ai-msg,.errbox,.practice-answer h3,.practice-card h3,
+  .ai-q .kind,.ai-q .why,.ai-q .meta,.card-hd .st,.src-tag,.ov-src{font-size:12px;}
+  /* 结果区：状态徽章 + 来源标签合成一组，不再三行并列说同一件事 */
+  .ov-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+  .ov-src{display:inline-flex;align-items:center;height:20px;padding:0 9px;border-radius:999px;
+    background:#f0f1f0;color:var(--muted);letter-spacing:.2px;cursor:help;}
+  /* 运行模式说明默认收起：它与上面的"本地验真"标签是同一件事，
+     常驻一条整宽的黄条只会占掉首屏 */
+  .ov-mode{margin-top:10px;border:1px solid var(--line);border-radius:9px;background:#fafbfa;padding:0 12px;}
+  .ov-mode>summary{cursor:pointer;padding:7px 0;font-size:12px;color:var(--muted);list-style:none;}
+  .ov-mode>summary::-webkit-details-marker{display:none;}
+  .ov-mode>summary::before{content:"▸";display:inline-block;margin-right:6px;transition:transform .2s var(--ease);}
+  .ov-mode[open]>summary::before{transform:rotate(90deg);}
+  .ov-mode p{margin:0 0 9px;font-size:12px;line-height:1.75;color:var(--muted);}
+  /* 窄屏例外：这几处要压回小一档，写在最后才不会被上面的统一规则盖掉 */
+  @media(max-width:640px){
+    header h1{font-size:16px;}
+    .practice-title{font-size:16px;}
+    .card h2{font-size:14px;}
+  }
+  @media(max-width:560px){
+    .tab{font-size:12px;}
+  }
+
+  /* 尊重系统的减少动效偏好 */
+  @media(prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important;}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="hd-in">
+    <div class="hd-l">
+      <h1>化学解析智能体</h1>
+      <p>配平与守恒验真 · 三维球棍动画 · 有机与流程 · 四维参考题 · 离线可用</p>
+    </div>
+    <!-- 四个主视图平级：解析 / 学习工具 / AI 接入 / 我的笔记。用 button 而不是锚点，
+         因为这里是整块切换而不是页面内滚动。 -->
+    <nav class="hd-nav" role="tablist" aria-label="主导航">
+      <button type="button" class="nav-btn active" data-view="parse" role="tab" aria-selected="true">解析</button>
+      <button type="button" class="nav-btn" data-view="tools" role="tab" aria-selected="false">学习工具</button>
+      <button type="button" class="nav-btn" data-view="ai" role="tab" aria-selected="false">AI 接入</button>
+      <button type="button" class="nav-btn" data-view="notes" role="tab" aria-selected="false">我的笔记</button>
+    </nav>
+    <span class="mode">离线可用 · 化学专用</span>
+  </div>
+</header>
+
+<div class="wrap">
+  <div id="errBox" class="errbox hidden" role="alert" aria-live="assertive"><span class="wi">!</span><span id="errMsg"></span></div>
+
+  <div class="layout">
+  <!-- ============ 左栏：新手教程 / 当前状态 / 题库速览 ============ -->
+  <aside class="side-col side-left">
+    <div class="side-card side-guide">
+      <h3>新手教程</h3>
+      <p class="sg-lead">第一次用？跟着看一遍就知道每个功能在哪、能解哪些题。</p>
+      <button type="button" class="sg-open" id="tourOpenBtn">
+        <span class="sg-ico">◎</span>
+        <span class="sg-txt"><b>开始新手教程</b><i>约 2 分钟 · 随时可关</i></span>
+      </button>
+      <div class="side-note">纯前端离线运行，所有计算都在你自己的浏览器里完成，不需要联网。</div>
+    </div>
+    <!-- 当前状态放在题库速览之前：它是"这一题现在怎么样了"，比题库总量更常看 -->
+    <div class="side-card">
+      <h3>当前状态</h3>
+      <div class="side-kv"><span>模式</span><b>离线 · 化学专用</b></div>
+      <div class="side-kv"><span>题库</span><b>18 反应 + 5 流程 + 6 有机</b></div>
+      <div class="side-kv"><span>验真</span><b>本地精确引擎</b></div>
+      <div class="side-note" id="sideStatus">等待题目输入…</div>
+    </div>
+    <div class="side-card">
+      <h3>题库速览</h3>
+      <div class="side-kv"><span>氧化还原反应</span><b id="statRedox">—</b></div>
+      <div class="side-kv"><span>化工流程题</span><b id="statFlow">—</b></div>
+      <div class="side-kv"><span>有机 / 高分子</span><b id="statOrg">—</b></div>
+      <div class="side-kv"><span>知识速查条目</span><b id="statKb">—</b></div>
+      <div class="side-kv"><span>练习自测题池</span><b id="statQuiz">—</b></div>
+      <div class="side-kv"><span>3D 装置 / 晶体 / 分子</span><b id="stat3d">—</b></div>
+    </div>
+  </aside>
+
+  <!-- ============ 主内容区：三个平级视图（解析 / 学习工具 / AI 接入） ============ -->
+  <main class="main-col">
+  <div class="view" id="view-parse">
+  <!-- ① 输入题目：题目照片入口收进卡片头，主界面只留一个输入框 -->
+  <section class="card" id="sec-parse">
+    <div class="card-hd">
+      <h2>输入题目</h2>
+      <span class="sp"></span>
+      <div class="ocr-zone" id="ocrZone" onclick="document.getElementById('fileInput').click()"
+           role="button" tabindex="0" title="点击选择 / 拖拽 / 粘贴截图">
+        <div class="ic">🖼️</div>
+        <div>
+          <div class="t1">导入照片识别</div>
+          <div class="t2">也可拖拽或直接粘贴截图</div>
+        </div>
+      </div>
+    </div>
+    <input type="file" id="fileInput" accept="image/*" style="display:none;" onchange="onFile(this.files[0])">
+    <div class="ocr-bar" id="ocrBar"><i id="ocrBarIn"></i></div>
+    <div class="ocr-status" id="ocrStatus" role="status"></div>
+    <div class="ocr-preview" id="ocrPreview">
+      <img id="ocrImg" alt="题目照片">
+      <div class="info">识别草稿（核对公式、数字和选项后再解析）：
+        <code id="ocrText"></code>
+        <button class="btn ghost" id="ocrReviewBtn" type="button" onclick="useOCRText()" style="margin-top:8px;">采用识别稿</button>
+      </div>
+    </div>
+
+    <textarea id="question" placeholder="例如：分析氧化还原反应 Zn + 2H+ = Zn2+ + H2 中的化合价变化与电子转移。"></textarea>
+
+    <div class="q-bar">
+      <div class="samples">
+        <span>样例</span>
+        <select id="sampleSel" onchange="pickSample(this.value)" aria-label="选择示例题目">
+          <option value="">选择一个示例…</option>
+        </select>
+      </div>
+      <details class="fold" style="margin-top:0;">
+        <summary>学情诊断（可选）</summary>
+        <div class="fold-body row">
+          <div><label for="answer">学生作答</label><input type="text" id="answer" placeholder="如：氧化剂是 Zn"></div>
+          <div><label for="wrong">标记错因</label><input type="text" id="wrong" placeholder="逗号分隔，如：氧化剂还原剂颠倒"></div>
+        </div>
+      </details>
+      <span class="sp"></span>
+      <button class="btn" id="submitBtn" onclick="analyze({manual:true})">开始解析</button>
+    </div>
+  </section>
+
+  <!-- ② 解析结果 -->
+  <div id="result" class="hidden">
+    <div class="card">
+      <div class="card-hd"><h2 id="resultTitle">解析与验真</h2></div>
+      <div id="overview"></div>
+    </div>
+    <!-- 用 button 而不是 div：键盘 Tab / Enter / Space 都能操作，读屏也能播报当前选中项。
+         data-tab 与 aria-controls 一一对应，改文案不会影响高亮逻辑（早先靠 textContent 比对）。 -->
+    <div class="result-stage">
+      <div class="tabs result-tabs" role="tablist" aria-label="解析结果视图">
+        <button type="button" class="tab active" id="result-viz" data-tab="viz" role="tab" aria-selected="true" aria-controls="tab-viz"><svg class="tab-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4Z"/><circle cx="8" cy="8" r="1.7"/></svg>交互可视化</button>
+        <button type="button" class="tab" id="result-v3d" data-tab="v3d" role="tab" aria-selected="false" aria-controls="tab-v3d" tabindex="-1"><svg class="tab-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8 14 5v6L8 14.2 2 11V5Z"/><path d="M2 5l6 3 6-3M8 8v6.2"/></svg>三维动态视图</button>
+        <button type="button" class="tab" id="result-rec" data-tab="rec" role="tab" aria-selected="false" aria-controls="tab-rec" tabindex="-1"><svg class="tab-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="10" rx="1.6"/><path d="M2.2 6.2h11.6M5.6 3v3.2M10.4 3v3.2"/></svg>四维参考题</button>
+        <button type="button" class="tab" id="result-parse" data-tab="parse" role="tab" aria-selected="false" aria-controls="tab-parse" tabindex="-1"><svg class="tab-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.4h7.2L13 5.4v8.2H3Z"/><path d="M10 2.4v3.2h3M5.4 8.4h5.2M5.4 11h3.6"/></svg>结构化解析</button>
+      </div>
+      <div id="tab-viz" class="card" role="tabpanel" aria-labelledby="result-viz" tabindex="0"><iframe id="vizFrame" title="可视化解析"></iframe></div>
+      <div id="tab-v3d" class="card hidden" role="tabpanel" aria-labelledby="result-v3d" tabindex="0">
+        <!-- 全屏按钮放在 .v3d-stage 里、与 iframe 同级：
+             全屏的是 stage 而不是 iframe，这样按钮会跟着进全屏，用户不必只靠 Esc 退出。 -->
+        <div class="v3d-stage" id="v3dStage">
+          <iframe id="viz3dFrame" title="三维可视化解析"></iframe>
+          <button type="button" class="v3d-fs" id="v3dFsBtn" title="全屏观看（Esc 退出）"
+                  aria-label="全屏观看三维视图，保留缩放播放与知识点栏"><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"
+                       stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M6 2H2v4M10 2h4v4M6 14H2v-4M10 14h4v-4"/>
+                  </svg><span class="tx">全屏</span></button>
+        </div>
+        <div class="v3d-note" id="v3dNote" hidden></div>
+      </div>
+      <div id="tab-rec" class="card hidden" role="tabpanel" aria-labelledby="result-rec" tabindex="0"><h2>基于学情的参考题目建议</h2><div id="recList" class="grid"></div></div>
+      <div id="tab-parse" class="card hidden" role="tabpanel" aria-labelledby="result-parse" tabindex="0"><h2>结构化解析结果</h2><div id="parseInfo"></div></div>
+    </div>
+  </div><!-- /#result -->
+  </div><!-- /#view-parse -->
+
+  <!-- ③ 学习工具：与解析同级的主视图，占满主内容区。
+       子模块 kb.js / quiz.js 是按 id="kbRoot" / id="quizRoot" 找挂载点的，这两个 id 不能动。 -->
+  <section class="view hidden" id="view-practice" aria-labelledby="practiceTitle">
+    <div class="practice-panel card" id="sec-practice">
+      <div class="card-hd">
+        <h2>练习自测</h2>
+        <span class="sp"></span>
+        <a class="practice-back" id="practiceBack" href="#parse">← 返回题目</a>
+      </div>
+      <div id="practiceMount" aria-live="polite"></div>
+    </div>
+  </section>
+  <section class="view hidden" id="view-tools">
+    <div class="card" id="sec-tools">
+      <div class="card-hd"><h2>学习工具</h2></div>
+      <div class="tabs" role="tablist" aria-label="学习工具视图">
+        <button type="button" class="tab active" data-tool="kb" role="tab" aria-selected="true" aria-controls="tool-kb">知识速查</button>
+        <button type="button" class="tab" data-tool="quiz" role="tab" aria-selected="false" aria-controls="tool-quiz">练习自测</button>
+      </div>
+      <div id="tool-kb"><div id="kbRoot"></div></div>
+      <div id="tool-quiz" class="hidden"><div id="quizRoot"></div></div>
+    </div>
+  </section>
+
+  <!-- ④ 我的笔记：独立主视图。notes.js 按 notesRoot 这个挂载点 id 找元素，不能改名；
+       以前它是解析结果里的一个页签，藏在 #result 里，不解析一道题就点不开。 -->
+  <section class="view hidden" id="view-notes">
+    <div class="card" id="sec-notes">
+      <div class="card-hd"><h2>📒 我的笔记</h2><span class="sp"></span>
+        <span class="st">解析过的题自动落库 · 只存在本机</span></div>
+      <div id="notesRoot"></div>
+    </div>
+  </section>
+
+  <!-- ⑤ AI 接入：与解析同级的主视图。默认关闭，不配置时页面行为与纯离线版完全一致 -->
+  <section class="view hidden" id="view-ai">
+    <div class="card" id="sec-ai">
+      <div class="card-hd">
+        <h2>🔌 AI 接入（可选）</h2>
+        <span class="sp"></span>
+        <span class="st" id="aiState">未启用</span>
+      </div>
+      <div class="hint">
+        填入任意 <b>OpenAI 兼容</b> 接口即可让 AI 参与解析：本地反应库没命中时由模型识别反应式，
+        再交给本地配平/守恒引擎验真；也能用多模态模型直接读题目照片、生成讲解与参考题。
+        <br>不填写则一切保持离线，页面照常可用。<b>手填的密钥只存在这台机器的浏览器 localStorage 里</b>，
+        不会发往除你填的接口以外的任何地址；共用电脑请用完点「清除密钥」。
+        <br><span id="aiBuiltinTip" class="hidden">本机已内置智谱密钥：由启动器 <b>启动（静默）.vbs</b> / <b>Start-Web.bat</b> 在后台启动本地代理时读取
+        <code>api-key.local.json</code>，密钥不进网页、不存 localStorage，下方无需再填 Key，打开页面即可直接使用。</span>
+        <span id="aiFileTip" class="hidden">当前是<b>直接双击打开</b>的本地文件（file://），浏览器不允许它调用 AI 接口。
+        双击文件夹里的 <b>Start-Web.bat</b>：它会自动启动本地代理并打开带 AI 的页面，不用手工开服务。</span>
+      </div>
+
+      <div class="ai-switch">
+        <input type="checkbox" id="aiEnabled" onchange="aiToggleEnabled(this.checked)">
+        <label for="aiEnabled" style="margin:0;font-size:13.5px;color:var(--txt);cursor:pointer;">启用 AI 增强（关闭 = 纯离线）</label>
+      </div>
+
+      <div class="ai-grid">
+        <div>
+          <label for="aiPreset">服务商预设</label>
+          <select id="aiPreset" onchange="aiApplyPreset(this.value)"></select>
+        </div>
+        <div>
+          <label for="aiModel">模型名</label>
+          <input type="text" id="aiModel" placeholder="deepseek-chat" autocomplete="off" spellcheck="false">
+        </div>
+      </div>
+
+      <div class="ai-grid wide">
+        <div>
+          <label for="aiBase">Base URL（到 /v1 为止，程序自己拼 /chat/completions）</label>
+          <input type="text" id="aiBase" placeholder="https://api.deepseek.com/v1" autocomplete="off" spellcheck="false">
+        </div>
+      </div>
+
+      <div class="ai-grid wide">
+        <div>
+          <label for="aiKey">API Key</label>
+          <input type="password" id="aiKey" placeholder="sk-..." autocomplete="off" spellcheck="false">
+        </div>
+      </div>
+
+      <div class="ai-grid">
+        <div>
+          <label for="aiVision">多模态模型（可选，用于直接识别题目照片）</label>
+          <input type="text" id="aiVision" placeholder="留空则只用本地 OCR" autocomplete="off" spellcheck="false">
+        </div>
+        <div>
+          <label for="aiTemp">温度（0~1.5，越小越稳定）</label>
+          <input type="text" id="aiTemp" placeholder="0.2" autocomplete="off">
+        </div>
+      </div>
+
+      <div class="ai-actions">
+        <button class="btn" id="aiTestBtn" onclick="aiTest()">测试连接</button>
+        <button class="btn ghost" onclick="aiSave()">保存配置</button>
+        <button class="btn ghost" onclick="aiClear()">清除密钥</button>
+      </div>
+      <div class="ai-msg" id="aiMsg"></div>
+    </div>
+  </section>
+  </main><!-- /主内容区 -->
+
+  </div><!-- /layout -->
+</div>
+
+<script src="js/templates.js"></script>
+<script src="js/core.js"></script>
+<script src="js/scene3d.js"></script>
+<script src="js/engine3d.js"></script>
+<script src="js/engine3d-parts.js"></script>
+<script src="js/scene-lab.js"></script>
+<script src="js/scene-crystal.js"></script>
+<script src="js/scene-org3d.js"></script>
+<script src="js/viz.js"></script>
+<script src="/api/local-config.js" onerror="window.HWLocalConfig={zhipu:false}"></script>
+<script src="js/llm.js"></script>
+<script src="js/substance-look.js"></script>
+<script src="js/element-kb.js"></script>
+<script src="js/notes.js"></script>
+<script src="js/kb.js"></script>
+<script src="js/quiz.js"></script>
+<script src="js/flow.js"></script>
+<script src="js/organic.js"></script>
+<!-- OCR 是"点了才用"的功能，但 js/ocr.js 有 2.2MB（内联中文语言包）、
+     tesseract.min.js 还有 65KB。早先放在首屏同步加载，等于每次打开页面都先解析 2.3MB
+     与本次操作无关的脚本。现在改成首次导入图片时才按顺序动态加载，见 ensureOCR()。 -->
+<script>
+/* ---------- 示例题目 ----------
+ * 早先是 8 个写死的按钮，反应库一扩就得同步改 HTML。
+ * 现在直接从 HWCore.REACTIONS 生成下拉项，题库增加时无需再动这里。
+ * 题干用"分析氧化还原反应 <方程式> 中的化合价变化与电子转移"，关键词与本地匹配器天然对齐。
+ */
+const SAMPLES={
+  zn:'分析氧化还原反应 Zn + 2H+ = Zn2+ + H2 中的化合价变化与电子转移。',
+  mn:'分析酸性条件下的反应 MnO4- + Fe2+ + H+ = Mn2+ + Fe3+ + H2O 的配平与电子转移。',
+  fe:'铁与硫酸铜溶液反应 Fe + Cu2+ = Fe2+ + Cu，判断氧化剂还原剂。',
+  cr:'重铬酸钾 Cr2O7^2- + Fe2+ + H+ = Cr3+ + Fe3+ + H2O 在酸性条件下氧化亚铁。',
+  cl:'氯气通入氢氧化钠 Cl2 + OH- = Cl- + ClO- + H2O，分析歧化反应。',
+  cu:'铜与浓硝酸 Cu + HNO3 = Cu(NO3)2 + NO2 + H2O 的反应分析。',
+  h2o2:'过氧化氢分解 H2O2 = H2O + O2，标出氧的化合价变化。',
+  caco3:'碳酸钙与盐酸 CaCO3 + HCl = CaCl2 + H2O + CO2，判断反应类型。'
+};
+function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function setQ(k){document.getElementById('question').value=SAMPLES[k]||'';}
+function pickSample(v){
+  if(!v) return;
+  var sel=document.getElementById('sampleSel');
+  var opt=sel&&sel.options[sel.selectedIndex];
+  document.getElementById('question').value=(opt&&opt.dataset.q)||SAMPLES[v]||v;
+  sel.value='';   // 选完复位，方便再选同一个
+}
+/* 用反应库填样例下拉；库不可用时退回 8 条内置文案 */
+function fillSamples(){
+  var sel=document.getElementById('sampleSel');
+  if(!sel) return;
+  var R=(window.HWCore&&window.HWCore.REACTIONS)||[];
+  var html='<option value="">选择一个示例…</option>';
+  // 3D 场景题优先展示（装置/晶体/有机物结构），让用户一进来就能发现新功能
+  function grp(label,obj,qOf){
+    var keys=Object.keys(obj);
+    if(!keys.length) return;
+    html+='<optgroup label="'+esc(label)+'">';
+    keys.forEach(function(k){
+      var it=obj[k];
+      html+='<option value="3d-'+label+'-'+k+'" data-q="'+esc(qOf(it))+'">'+esc(it.name||it.title||k)+'</option>';
+    });
+    html+='</optgroup>';
+  }
+  if(window.HWSceneLab&&window.HWSceneLab.DEVICES){
+    // 用「装置 + 现象」描述而不是原 desc，否则硫酸/碳酸钙等词会先把题判成配平反应。
+    var LAB_Q={
+      beaker:'在烧杯装置中观察：溶液里不断冒出大量气泡，液面逐渐升高。请指出这是哪种实验装置。',
+      testtube:'观察试管加热装置：绿色固体受热后逐渐变成黑色，并在管壁凝结出水珠。这是什么装置？',
+      flask:'锥形瓶装置中，块状固体与液体反应产生气体，气体经导管导入集气瓶。请识别该实验装置。',
+      burner:'燃烧匙装置里，螺旋状铁丝在氧气中剧烈燃烧、火星四射。请指出这是哪种实验装置。'
+    };
+    var L=window.HWSceneLab.DEVICES;
+    html+='<optgroup label="3D实验装置">';
+    Object.keys(L).forEach(function(k){
+      html+='<option value="3d-lab-'+k+'" data-q="'+esc(LAB_Q[k]||('观察'+L[k].name))+'">'+esc(L[k].name||k)+'</option>';
+    });
+    html+='</optgroup>';
+  }
+  if(window.HWSceneCrystal&&window.HWSceneCrystal.STRUCTURES){
+    grp('3D晶体大分子',window.HWSceneCrystal.STRUCTURES,function(x){return '观察'+(x.title||x.name||'')+'的空间结构，说明其微粒排列特点。';});
+  }
+  if(window.HWSceneOrg3D&&window.HWSceneOrg3D.MOLECULES){
+    grp('3D有机物',window.HWSceneOrg3D.MOLECULES,function(x){return '观察'+(x.title||x.name||'')+'的球棍模型，找出其中的官能团。';});
+  }
+  if(window.HWFlow&&window.HWFlow.PROBLEMS){
+    grp('化工流程',window.HWFlow.PROBLEMS,function(x){return x.question||x.name||'';});
+  }
+  if(window.HWOrganic&&window.HWOrganic.PROBLEMS){
+    grp('有机高分子',window.HWOrganic.PROBLEMS,function(x){return x.question||x.name||'';});
+  }
+  if(R.length){
+    R.forEach(function(r,i){
+      var q='分析氧化还原反应 '+(r.equation||r.name||'')+' 中的化合价变化与电子转移。';
+      html+='<option value="r'+i+'" data-q="'+esc(q)+'">'+esc(r.name||('反应 '+(i+1)))+'</option>';
+    });
+  }else{
+    Object.keys(SAMPLES).forEach(function(k){
+      html+='<option value="'+k+'" data-q="'+esc(SAMPLES[k])+'">'+esc(k)+'</option>';
+    });
+  }
+  sel.innerHTML=html;
+}
+/* 左栏「题库速览」：数字全部取自实际模块，避免写死后与题库不同步 */
+function fillStats(){
+  function set(id,val){ var e=document.getElementById(id); if(e) e.textContent=val; }
+  set('statRedox', (window.HWCore&&window.HWCore.REACTIONS)?window.HWCore.REACTIONS.length:'—');
+  set('statFlow', (window.HWFlow&&window.HWFlow.PROBLEMS)?window.HWFlow.PROBLEMS.length:'—');
+  set('statOrg', (window.HWOrganic&&window.HWOrganic.PROBLEMS)?window.HWOrganic.PROBLEMS.length:'—');
+  set('statKb', window.HWKB&&window.HWKB.count?window.HWKB.count():'—');
+  set('statQuiz', (window.HWQuiz&&window.HWQuiz.poolSize)?(window.HWQuiz.poolSize()||'—'):'—');
+  var nLab=(window.HWSceneLab&&window.HWSceneLab.DEVICES)?Object.keys(window.HWSceneLab.DEVICES).length:0;
+  var nCry=(window.HWSceneCrystal&&window.HWSceneCrystal.STRUCTURES)?Object.keys(window.HWSceneCrystal.STRUCTURES).length:0;
+  var nOrg3=(window.HWSceneOrg3D&&window.HWSceneOrg3D.MOLECULES)?Object.keys(window.HWSceneOrg3D.MOLECULES).length:0;
+  set('stat3d', (nLab||nCry||nOrg3)?(nLab+' / '+nCry+' / '+nOrg3):'—');
+}
+
+/* ---------- 图片导入 + 离线 OCR ---------- */
+var ocrBusy=false;
+function fileToDataUrl(file){
+  return new Promise(function(res,rej){
+    var fr=new FileReader();
+    fr.onload=function(){res(fr.result);};
+    fr.onerror=function(){rej(new Error('读取图片失败'));};
+    fr.readAsDataURL(file);
+  });
+}
+/* 按需加载 OCR：tesseract.min.js → js/ocr.js（顺序不能反，ocr.js 依赖 window.Tesseract）。
+ * 只加载一次；并发调用共用同一个 Promise；加载失败会把 script 标签撤掉，下次可重试。 */
+var ocrLoader=null;
+function ensureOCR(){
+  if(window.HWOCR) return Promise.resolve(window.HWOCR);
+  if(ocrLoader) return ocrLoader;
+  function load(src){
+    return new Promise(function(res,rej){
+      var s=document.createElement('script');
+      s.src=src; s.async=false;
+      s.onload=function(){res();};
+      s.onerror=function(){ s.parentNode&&s.parentNode.removeChild(s); rej(new Error('加载失败：'+src)); };
+      document.head.appendChild(s);
+    });
+  }
+  ocrLoader=load('vendor/ocr/tesseract.min.js')
+    .then(function(){ return load('js/ocr.js'); })
+    .then(function(){
+      if(!window.HWOCR) throw new Error('OCR 模块未正确初始化');
+      return window.HWOCR;
+    })
+    .catch(function(e){ ocrLoader=null; throw e; });
+  return ocrLoader;
+}
+function ocrStatus(msg,show){var e=document.getElementById('ocrStatus');e.textContent=msg;e.classList.toggle('show',!!show);}
+function ocrProgress(pct){var b=document.getElementById('ocrBar');b.classList.add('show');document.getElementById('ocrBarIn').style.width=(pct||0)+'%';}
+function useOCRText(){
+  var draft=document.getElementById('ocrText').textContent.trim();
+  if(!draft||draft==='识别中…') return;
+  document.getElementById('question').value=draft;
+  document.getElementById('question').focus();
+  ocrStatus('已采用识别稿。请检查题号、选项、化学式和上下标，再点击「开始解析」。',true);
+}
+async function onFile(file){
+  if(!file||!file.type||file.type.indexOf('image/')<0){alert('请选择图片文件');return;}
+  if(ocrBusy)return; ocrBusy=true;
+  var url=URL.createObjectURL(file);
+  var img=document.getElementById('ocrImg');
+  var oldUrl=img.getAttribute('src');
+  img.src=url;
+  if(oldUrl) URL.revokeObjectURL(oldUrl);
+  document.getElementById('ocrPreview').classList.add('show');
+  document.getElementById('ocrText').textContent='识别中…';
+  var review=document.getElementById('ocrReviewBtn');
+  review.hidden=true;
+  var L=window.HWLLM, useAI=!!(L&&L.hasVision());
+  ocrStatus(useAI?'正在用 AI 识别题目（'+L.getConfig().visionModel+'）…':'正在使用离线 OCR…',true); ocrProgress(4);
+  var aiFailure='';
+  try{
+    var text='', source='离线 OCR';
+    if(useAI){
+      try{
+        var dataUrl=await fileToDataUrl(file);
+        ocrProgress(40);
+        text=await L.recognizeImage(dataUrl);
+        source='AI 视觉（'+L.getConfig().visionModel+'）';
+      }catch(e){
+        aiFailure='AI 识图失败（'+(e&&e.message?e.message:e)+'）。';
+      }
+    }
+    if(!text){
+      source='离线 OCR';
+      ocrStatus(aiFailure+'正在加载离线识别引擎…',true);
+      var OCR=await ensureOCR();
+      ocrProgress(10);
+      text=await OCR.recognize(url,function(m){
+        if(m&&m.status==='recognizing text'){ocrProgress(Math.round(m.progress*90)+8);ocrStatus(aiFailure+'正在离线识别… '+Math.round(m.progress*100)+'%',true);}
+      });
+    }
+    text=String(text||'').trim();
+    document.getElementById('ocrText').textContent=text||'（未识别到文字）';
+    review.hidden=!text;
+    var hint=!useAI&&L&&L.isReady()?' 可在「AI 接入」填写多模态模型，启用联网识图。':'';
+    ocrStatus(aiFailure+source+(text?'已生成识别稿。请采用并校对后再解析。':'未识别到文字，请换一张清晰的单题图片，或手动输入。')+hint,true);
+  }catch(e){
+    document.getElementById('ocrText').textContent='（未生成识别稿）';
+    ocrStatus(aiFailure+'识别失败：'+(e&&e.message?e.message:e),true);
+  }finally{
+    ocrBusy=false;
+    document.getElementById('fileInput').value='';
+    document.getElementById('ocrBar').classList.remove('show');
+  }
+}
+// 拖拽
+(function(){
+  var z=document.getElementById('ocrZone');
+  ['dragenter','dragover'].forEach(function(ev){z.addEventListener(ev,function(e){e.preventDefault();z.classList.add('drag');});});
+  ['dragleave','drop'].forEach(function(ev){z.addEventListener(ev,function(e){e.preventDefault();z.classList.remove('drag');});});
+  z.addEventListener('drop',function(e){ if(e.dataTransfer.files[0]) onFile(e.dataTransfer.files[0]); });
+  z.addEventListener('keydown',function(e){ if(e.key==='Enter'||e.key===' '){e.preventDefault();document.getElementById('fileInput').click();} });
+})();
+// 粘贴截图
+document.addEventListener('paste',function(e){
+  var items=e.clipboardData&&e.clipboardData.items; if(!items)return;
+  for(var i=0;i<items.length;i++){ if(items[i].type.indexOf('image/')===0){ var f=items[i].getAsFile(); if(f){onFile(f);e.preventDefault();return;} } }
+});
+/* ---------- AI 接入面板 ----------
+ * 面板只是 HWLLM（js/llm.js）的界面层：读写配置、试连接、显示状态。
+ * 所有网络逻辑都在 llm.js 里，这里不直接发请求，便于测试与复用。
+ */
+/* AI 接入现在是独立主视图，不再需要折叠开关。这里只保留一个"定位到 AI 视图"的小工具，
+   供「勾了启用但没填完」时把用户带到表单前。 */
+function focusAIView(){
+  try{ if(typeof switchView==='function') switchView('ai'); }catch(e){}
+}
+function aiMsg(text,kind){
+  var e=document.getElementById('aiMsg');
+  e.textContent=text||'';
+  e.className='ai-msg'+(kind?' '+kind:'')+(text?' show':'');
+}
+function aiSetState(){
+  var L=window.HWLLM, el=document.getElementById('aiState');
+  if(!L){ el.textContent='未加载'; el.className='st err'; return; }
+  var c=L.getConfig();
+  if(!c.enabled){ el.textContent='未启用'; el.className='st'; }
+  else if(!L.isReady()){ el.textContent='配置不完整'; el.className='st err'; }
+  else{ el.textContent='已启用 · '+c.model; el.className='st on'; }
+}
+function aiFillForm(){
+  var L=window.HWLLM; if(!L) return;
+  var c=L.getConfig(), P=L.PRESETS;
+  var sel=document.getElementById('aiPreset');
+  sel.innerHTML=P.map(function(p){return '<option value="'+p.id+'">'+esc(p.label)+'</option>';}).join('')
+    +'<option value="custom">自定义</option>';
+  sel.value=P.some(function(p){return p.id===c.presetId;})?c.presetId:'custom';
+  document.getElementById('aiEnabled').checked=!!c.enabled;
+  document.getElementById('aiBase').value=c.base||'';
+  document.getElementById('aiModel').value=c.model||'';
+  document.getElementById('aiKey').value=c.key||'';
+  var tip=document.getElementById('aiBuiltinTip');
+  if(tip) tip.classList.toggle('hidden', !L.usesLocalKey(c));
+  var ftip=document.getElementById('aiFileTip');
+  if(ftip) ftip.classList.toggle('hidden', location.protocol!=='file:');
+  document.getElementById('aiVision').value=c.visionModel||'';
+  document.getElementById('aiTemp').value=(c.temperature!==undefined?c.temperature:0.2);
+  aiSetState();
+}
+function aiApplyPreset(id){
+  var L=window.HWLLM; if(!L) return;
+  var p=L.PRESETS.filter(function(x){return x.id===id;})[0];
+  if(!p){ return; }   // 自定义：保留用户已填内容
+  document.getElementById('aiBase').value=p.base||'';
+  document.getElementById('aiModel').value=p.model||'';
+  document.getElementById('aiVision').value=p.visionModel||'';
+  aiMsg('已套用预设「'+p.label+'」，别忘了填 API Key 再保存。','ok');
+}
+function aiCollect(){
+  return {
+    enabled:document.getElementById('aiEnabled').checked,
+    presetId:document.getElementById('aiPreset').value,
+    base:document.getElementById('aiBase').value.trim(),
+    model:document.getElementById('aiModel').value.trim(),
+    key:document.getElementById('aiKey').value.trim(),
+    visionModel:document.getElementById('aiVision').value.trim(),
+    temperature:parseFloat(document.getElementById('aiTemp').value)||0
+  };
+}
+function aiToggleEnabled(on){
+  var L=window.HWLLM; if(!L) return;
+  L.saveConfig({enabled:!!on,disabledByUser:!on});
+  if(on && !L.isReady()){
+    // 只勾了开关但没填完，自动切到 AI 视图并聚焦第一个空的
+    focusAIView(); aiSetState();
+    aiMsg('请先补齐 Base URL、模型名和 API Key，再启用。','bad');
+    var target=!L.getConfig().base?'aiBase':(!L.getConfig().model?'aiModel':'aiKey');
+    document.getElementById(target).focus();
+    return;
+  }
+  aiSetState();
+  aiMsg(on?'已启用 AI 增强。本地库命中时仍走本地，只有库外题目才联网。':'已关闭 AI，回到纯离线模式。',on?'ok':'');
+}
+function aiSave(){
+  var L=window.HWLLM; if(!L){ aiMsg('llm.js 未加载','bad'); return; }
+  var c=aiCollect();
+  if(c.enabled||c.base||c.model){
+    if(!c.base){ aiMsg('Base URL 不能为空，例如 https://api.deepseek.com/v1','bad'); return; }
+    if(!c.model){ aiMsg('模型名不能为空，例如 deepseek-chat','bad'); return; }
+    if(c.enabled && !c.key && !L.usesLocalKey(c)){ aiMsg('启用 AI 需要 API Key。若用本地模型（如 Ollama）不校验密钥，随便填一个占位符即可。','bad'); return; }
+    if(!/^https?:\/\//i.test(c.base)){ aiMsg('Base URL 要以 http:// 或 https:// 开头','bad'); return; }
+  }
+  L.saveConfig(c.enabled?Object.assign({},c,{disabledByUser:false}):c);
+  aiSetState();
+  aiMsg('✓ 已保存到本机浏览器。','ok');
+}
+function aiClear(){
+  var L=window.HWLLM; if(!L) return;
+  if(!confirm('清除本机保存的 API 配置（含密钥）？清除后回到纯离线模式。')) return;
+  L.clearConfig();
+  // 内置密钥的机器上，清空后仍会自动启用；这里显式记下"用户要关"，否则清了等于没清。
+  if(window.HWLocalConfig&&window.HWLocalConfig.zhipu) L.saveConfig({enabled:false,disabledByUser:true});
+  aiFillForm(); aiMsg('已清除配置与密钥。','ok');
+}
+async function aiTest(){
+  var L=window.HWLLM; if(!L){ aiMsg('llm.js 未加载','bad'); return; }
+  var c=aiCollect();
+  if(!c.base||!c.model){ aiMsg('先填 Base URL 和模型名。','bad'); return; }
+  if(!c.key&&!L.usesLocalKey(c)){ aiMsg('请填写 API Key 后测试。','bad'); return; }
+  var btn=document.getElementById('aiTestBtn');
+  btn.disabled=true; btn.textContent='测试中…'; aiMsg('正在请求 '+c.base+' …','wait');
+  try{
+    var r=await L.test(c);
+    aiMsg('✓ 连接成功，'+r.ms+' ms，模型回复：'+(r.sample||'(空)'),'ok');
+  }catch(e){ aiMsg('✗ '+(e&&e.message?e.message:e),'bad'); }
+  finally{ btn.disabled=false; btn.textContent='测试连接'; aiSetState(); }
+}
+
+/* 把某个元素滚到主内容容器内可见的位置。
+ * 主内容区是独立滚动容器（.main-col），window.scrollTo 对它无效，
+ * 而 Element.scrollIntoView 在嵌套滚动容器里的行为各浏览器不完全一致，
+ * 所以这里手算偏移量，只动 .main-col 自己的 scrollTop。 */
+function scrollMainTo(target, offset){
+  // 主动滚动（解析完落到结果顶部、笔记回看等）要作废"切页签补位"的后续重试，
+  // 否则两套滚动会在 100/260/520ms 后互相打架，表现为又弹回去一次。
+  try{
+    var mc = document.querySelector('.main-col');
+    if(!mc) return;
+    if(!target){ mc.scrollTop = 0; return; }
+    var top = target.getBoundingClientRect().top - mc.getBoundingClientRect().top + mc.scrollTop;
+    mc.scrollTop = Math.max(0, top - (offset || 0));
+  }catch(e){}
+}
+
+var TAB_SCROLL = {}, CUR_TAB = '';
+function keepTabScroll(snap, prevTab, nextTab){
+  if(!prevTab || prevTab===nextTab) return;
+  var saved=TAB_SCROLL[nextTab];
+  if(snap?.stuck && typeof saved==='number' && saved>=snap.stickyStart) setScrollTop(saved);
+  else if(snap?.stuck) setScrollTop(Math.min(getScrollTop(),snap.stickyStart));
+  else restoreTabScroll(snap);
+}
+
+function scrollerOf(){
+  var mc = document.querySelector('.main-col');
+  // ≤1000px 断点下 .main-col 是 overflow:visible，真正滚动的是整页
+  try{
+    if(mc && /^(auto|scroll)$/.test(getComputedStyle(mc).overflowY)) return mc;
+  }catch(e){}
+  return null;   // null = 用 window
+}
+function getScrollTop(){
+  var sc = scrollerOf();
+  return sc ? sc.scrollTop : (window.pageYOffset || document.documentElement.scrollTop || 0);
+}
+function setScrollTop(v){
+  v = Math.max(0, v);
+  var sc = scrollerOf();
+  if(sc){ sc.scrollTop = v; return; }
+  // 整页滚动模式：别让 html 上的 scroll-behavior:smooth 把恢复变成一段"飘"
+  var de = document.documentElement, old = de.style.scrollBehavior;
+  de.style.scrollBehavior = 'auto';
+  try{ window.scrollTo(0, v); } finally { de.style.scrollBehavior = old; }
+}
+function captureTabScroll(){
+  var bar = document.querySelector('#result .tabs');
+  if(!bar || !bar.offsetParent) return null;
+  var sc=scrollerOf(), y=bar.getBoundingClientRect().top;
+  var top=sc?sc.getBoundingClientRect().top:parseFloat(getComputedStyle(bar).top)||0;
+  var stickyStart=getScrollTop()+bar.parentElement.getBoundingClientRect().top-top;
+  return {y:y,stuck:y<=top+2,stickyStart:Math.max(0,stickyStart)};
+}
+/* 没有历史位置时用：按页签条在视口里的 y 反推该滚到哪儿 */
+function restoreTabScroll(snap){
+  if(!snap) return;
+  var bar = document.querySelector('#result .tabs');
+  if(!bar) return;
+  var d = bar.getBoundingClientRect().top - snap.y;
+  if(Math.abs(d) < 1) return;
+  setScrollTop(getScrollTop() + d);
+}
+function switchTab(t){
+  // 先在改动 DOM 之前记下页签条的视觉位置，切完再补回去（见上面 captureTabScroll 的说明）
+  var snap = captureTabScroll();
+  var prevTab = CUR_TAB;
+  if(prevTab && prevTab!==t) TAB_SCROLL[prevTab] = getScrollTop();
+  CUR_TAB = t;
+  ['viz','v3d','rec','parse'].forEach(x=>{
+    const panel=document.getElementById('tab-'+x);
+    if(!panel) return;
+    const on = (x===t);
+    panel.classList.toggle('hidden',!on);
+    /* 入场动画必须"摘掉 → 强制回流 → 加回"，否则同一面板第二次切换时
+     * 浏览器认为 animation 没变化，不会重播（表现为只有第一次有动画）。 */
+    panel.classList.remove('tab-enter');
+    if(on){
+      void panel.offsetWidth;
+      panel.classList.add('tab-enter');
+    }
+  });
+  // 按 data-tab 匹配，而不是 textContent —— 改一句文案不该让高亮整体失效
+  // 必须限定在结果区：#view-tools 里也有一套 .tabs，若用全局选择器
+  // 会把"知识速查 / 练习自测"的高亮一起清掉。
+  document.querySelectorAll('#result .tabs .tab').forEach(el=>{
+    var on = el.getAttribute('data-tab')===t;
+    el.classList.toggle('active',on);
+    el.setAttribute('aria-selected',on?'true':'false');
+    el.setAttribute('tabindex',on?'0':'-1');
+  });
+  syncTabsPill(t);
+  /* 页签条轻微脉冲：提示"这里发生了变化"，比只换底色更有指向性 */
+  (function(){
+    var bar = document.querySelector('#result .result-tabs');
+    if(!bar) return;
+    bar.classList.remove('tabs-pulse');
+    void bar.offsetWidth;
+    bar.classList.add('tabs-pulse');
+  })();
+  keepTabScroll(snap, prevTab, t);
+  // 隐藏的页签里 iframe 尺寸恒为 0，量不出内容高度，所以切过来之后要重新量一次
+  if(t==='viz') setTimeout(fitVizFrame,60);
+  if(t==='v3d') setTimeout(fit3dFrame,60);
+}
+/* ---------- 页签滑动指示块 ----------
+ * 用一个绝对定位的 div 承担"黑色激活背景"，切换时只改它的 transform/width，
+ * 黑块就会从旧页签平滑滑到新页签。
+ * 为什么不用每个 tab 自己的 background：那样只能整块淡出淡入，
+ * 两个位置之间没有连续的位移，观感就是"跳一下"。
+ */
+function ensureTabsPill(bar){
+  if(!bar) return null;
+  var pill = bar.querySelector('.tabs-pill');
+  if(!pill){
+    pill = document.createElement('div');
+    pill.className = 'tabs-pill';
+    pill.setAttribute('aria-hidden', 'true');
+    bar.insertBefore(pill, bar.firstChild);
+  }
+  return pill;
+}
+
+var pillScrollGuard = false;   // 滑块触发的滚动期间，忽略 scroll 监听里的重定位
+var navPillTargetSig = '';     // 导航滑块上一次的"目标布局签名"，用于判断是否真的需要校正
+var navPillLastSync = 0;       // 最近一次带动画的同步时间；过渡期内不做 instant 校正
+var tabsPillLastSync = 0;      // 同上，结果页签滑块
+
+function syncTabsPill(tabKey, opts){
+  var bar = document.querySelector('#result .result-tabs');
+  if(!bar) return;
+  var pill = ensureTabsPill(bar);
+  if(!pill) return;
+
+  var btn = tabKey
+    ? bar.querySelector('.tab[data-tab="' + tabKey + '"]')
+    : bar.querySelector('.tab.active');
+  if(!btn){ pill.classList.add('hidden-pill'); return; }
+
+  var br = bar.getBoundingClientRect();
+  var tr = btn.getBoundingClientRect();
+  // 用 offsetLeft/offsetWidth 而不是 getBoundingClientRect：
+  // 页签条是 overflow-x:auto 的横向滚动容器，用相对坐标才能跟着滚动走。
+  var left = btn.offsetLeft;
+  var width = btn.offsetWidth;
+
+  var instant = !!(opts && opts.instant);
+
+  function apply(){
+    if(instant) pill.classList.add('no-anim');
+    pill.classList.remove('hidden-pill');
+    if(!instant) tabsPillLastSync = Date.now();
+    pill.style.width = width + 'px';
+    pill.style.height = btn.offsetHeight + 'px';
+    pill.style.top = btn.offsetTop + 'px';
+    pill.style.transform = 'translateX(' + left + 'px)';
+    if(instant){
+      // 强制回流后再恢复过渡，否则下一次切换会因为"过渡被禁用"而不动
+      void pill.offsetWidth;
+      pill.classList.remove('no-anim');
+    }
+  }
+
+  /* 需要横向滚动时（窄屏四栏放不下），先把目标滚进视野。
+   * 滚动用 instant，避免平滑滚动在动画期间持续重算。 */
+  var needScroll = (tr.left < br.left - 1 || tr.right > br.right + 1);
+  if(needScroll){
+    pillScrollGuard = true;
+    try { btn.scrollIntoView({block:'nearest', inline:'nearest', behavior:'instant'}); } catch(e){}
+  }
+
+  /* 写位置统一放到下一帧。
+   * 切换时同时发生：面板显隐（改高度）、页签条横向滚动、滑块位移。
+   * 全在同一个任务里做完，浏览器只做一次样式重算，过渡起始值被吸收 → 无动画。
+   * 分到下一帧，浏览器先记录旧 transform，再应用新值，过渡才会跑。 */
+  if(instant){
+    apply();
+    if(needScroll) pillScrollGuard = false;
+    return;
+  }
+  requestAnimationFrame(function(){
+    apply();
+    if(needScroll) pillScrollGuard = false;
+  });
+
+}
+
+/* ---------- 主导航滑动指示块 ----------
+ * 与结果页签的 .tabs-pill 同一套做法：用一个绝对定位的块承担墨色实底，
+ * 切换时只改 transform/width，黑块从旧项平滑滑到新项。
+ * 区别是导航在窄屏会变成 grid（四等分），所以要同时处理 flex 与 grid 两种布局 ——
+ * 统一用 offsetLeft/offsetTop/offsetWidth/offsetHeight，两者都适用。
+ */
+function ensureNavPill(nav){
+  if(!nav) return null;
+  var pill = nav.querySelector('.nav-pill');
+  if(!pill){
+    pill = document.createElement('div');
+    pill.className = 'nav-pill';
+    pill.setAttribute('aria-hidden', 'true');
+    nav.insertBefore(pill, nav.firstChild);
+  }
+  return pill;
+}
+
+function syncNavPill(viewKey, opts){
+  var nav = document.querySelector('.hd-nav');
+  if(!nav) return;
+  var pill = ensureNavPill(nav);
+  if(!pill) return;
+
+  var btn = viewKey
+    ? nav.querySelector('.nav-btn[data-view="' + viewKey + '"]')
+    : nav.querySelector('.nav-btn.active');
+  if(!btn){ pill.classList.add('hidden-pill'); return; }
+
+  var instant = !!(opts && opts.instant);
+  if(instant) pill.classList.add('no-anim');
+  pill.classList.remove('hidden-pill');
+  if(!instant) navPillLastSync = Date.now();
+  navPillTargetSig = btn.offsetLeft + ',' + btn.offsetTop + ',' +
+                     btn.offsetWidth + 'x' + btn.offsetHeight;
+  pill.style.width = btn.offsetWidth + 'px';
+  pill.style.height = btn.offsetHeight + 'px';
+  pill.style.transform = 'translate(' + btn.offsetLeft + 'px,' + btn.offsetTop + 'px)';
+  if(instant){
+    void pill.offsetWidth;      // 强制回流后再恢复过渡，否则下次切换不动
+    pill.classList.remove('no-anim');
+  }
+}
+
+(function(){
+  var lastSig = '';
+  /* 只在"布局签名"变化时才立即校正。
+   * 切到 ai / notes 会挂载子模块（HWKB / HWQuiz / HWNotes），它们改 DOM 会触发
+   * ResizeObserver；如果每次都无条件 realign，就会在用户切换动画进行中
+   * 用 {instant:true} 重定位，把过渡打断 —— 这正是"有时没动画"的来源。 */
+  function sig(nav, btn){
+    return btn.offsetLeft + ',' + btn.offsetTop + ',' +
+           btn.offsetWidth + 'x' + btn.offsetHeight;
+  }
+  var pendingTimer = null;
+  function realign(force){
+    var nav = document.querySelector('.hd-nav');
+    if(!nav) return;
+    var btn = nav.querySelector('.nav-btn.active');
+    if(!btn) return;
+    var now = sig(nav, btn);
+    if(!force && now === lastSig) return;   // 同尺寸重复通知：不碰过渡
+    lastSig = now;
+
+    /* 过渡进行中（400ms 内刚同步过）不能立刻 instant 重定位 —— 那会把动画掐断。
+     * 记下来，等过渡跑完再补一次校正。 */
+    if(!force && Date.now() - navPillLastSync < 420){
+      if(pendingTimer) clearTimeout(pendingTimer);
+      pendingTimer = setTimeout(function(){
+        pendingTimer = null;
+        var n = document.querySelector('.hd-nav');
+        var b = n ? n.querySelector('.nav-btn.active') : null;
+        if(!b) return;
+        var s2 = sig(n, b);
+        if(s2 !== navPillTargetSig) syncNavPill(null, {instant:true});
+      }, 440);
+      return;
+    }
+    syncNavPill(null, {instant:true});
+  }
+  function bind(){
+    var nav = document.querySelector('.hd-nav');
+    if(!nav) return;
+    ensureNavPill(nav);
+    realign(true);
+    if(typeof ResizeObserver === 'function'){
+      // 只观察容器：按钮尺寸变化会同时反映到容器上，不必逐个盯
+      new ResizeObserver(function(){ realign(false); }).observe(nav);
+    }
+    window.addEventListener('resize', function(){ realign(false); });
+  }
+  if(document.readyState === 'loading'){
+    document.addEventListener('DOMContentLoaded', bind);
+  } else { bind(); }
+  window.addEventListener('load', function(){ setTimeout(function(){ realign(true); }, 60); });
+})();
+
+// 尺寸变化 / 字体加载完成后重新对齐（否则滑块宽度会停在旧值）
+(function(){
+  var bar = null, lastSig = '';
+  /* 与导航滑块同理：只在布局签名变化时才立即校正，
+   * 否则解析完成后子模块改 DOM 触发的 ResizeObserver 会打断过渡。 */
+  var pendingTimer = null;
+  function realign(force){
+    if(!bar) return;
+    var btn = bar.querySelector('.tab.active');
+    if(!btn) return;
+    var now = btn.offsetLeft + ',' + btn.offsetTop + ',' +
+              btn.offsetWidth + 'x' + btn.offsetHeight;
+    if(!force && now === lastSig) return;
+    lastSig = now;
+    /* 过渡期内不做 instant 校正，延后到动画结束 —— 否则会掐断滑动动画。 */
+    if(!force && Date.now() - tabsPillLastSync < 420){
+      if(pendingTimer) clearTimeout(pendingTimer);
+      pendingTimer = setTimeout(function(){
+        pendingTimer = null;
+        var b2 = bar ? bar.querySelector('.tab.active') : null;
+        if(!b2) return;
+        var s2 = b2.offsetLeft + ',' + b2.offsetTop + ',' +
+                 b2.offsetWidth + 'x' + b2.offsetHeight;
+        if(s2 !== lastSig) syncTabsPill(null, {instant:true});
+      }, 440);
+      return;
+    }
+    syncTabsPill(null, {instant:true});
+  }
+  function bind(){
+    bar = document.querySelector('#result .result-tabs');
+    if(!bar) return;
+    ensureTabsPill(bar);
+    realign(true);
+    if(typeof ResizeObserver === 'function'){
+      new ResizeObserver(function(){ realign(false); }).observe(bar);
+    }
+    window.addEventListener('resize', function(){ realign(false); });
+    bar.addEventListener('scroll', function(){
+      /* 横向滚动时滑块要跟着内容走。
+       * 但"切换页签时把新页签滚进视野"这个动作也会触发 scroll，
+       * 那时如果立即重定位，会打断滑块正在做的滑动过渡 —— 用标志位跳过。 */
+      if(pillScrollGuard) return;
+      syncTabsPill(null, {instant:true});
+    }, {passive:true});
+  }
+  if(document.readyState === 'loading'){
+    document.addEventListener('DOMContentLoaded', bind);
+  } else { bind(); }
+  // 字体/布局晚一点才稳定时再补一次
+  window.addEventListener('load', function(){ setTimeout(realign, 60); });
+})();
+
+/* ---------- 主导航：三个平级视图（解析 / 学习工具 / AI 接入） ----------
+ * 与解析结果页签是两层：这里是"整块换页"，那里是"同一结果换视角"，互不干扰。
+ * 注意 #result 的显隐由 analyze() 控制，切视图时绝对不要碰它，否则切回来结果就没了。 */
+var VIEWS = ['parse', 'tools', 'ai', 'notes'];
+var practiceMemory=Object.create(null), practiceReturn=null, analyzedQuestion='';
+var PRACTICE_KEY='hw-practice-v1', PRACTICE_RETURN_KEY='hw-practice-return-v1';
+function rememberPracticeReturn(link){
+  practiceReturn={scroll:getScrollTop(),link:link};
+  if(!CUR) return;
+  try{
+    var ai=Array.from(document.querySelectorAll('#aiOut a[href^="#practice/ai-"]'),a=>a.hash.slice(10));
+    sessionStorage.setItem(PRACTICE_RETURN_KEY,JSON.stringify({result:CUR,question:analyzedQuestion,tab:CUR_TAB,scroll:practiceReturn.scroll,ai:ai}));
+  }catch(e){}
+}
+function recoverPracticeReturn(){
+  try{
+    var saved=JSON.parse(sessionStorage.getItem(PRACTICE_RETURN_KEY)||'null');
+    if(!saved?.result) return;
+    analyzedQuestion=saved.question||'';
+    document.getElementById('question').value=analyzedQuestion;
+    render(saved.result);
+    document.getElementById('result').classList.remove('hidden');
+    switchTab(saved.tab||'viz');
+    var out=document.getElementById('aiOut');
+    if(out) out.innerHTML=(saved.ai||[]).map(id=>aiPracticeCard(id,practiceGet(id))).join('');
+    setScrollTop(saved.scroll||0);
+  }catch(e){}
+}
+function aiPracticeCard(id,t){if(!id||!t)return '';return '<div class="ai-q"><span class="kind">'+esc(t.kind||'练习题')+'</span> <b>'+esc(t.title||'')+'</b><div class="q">'+esc(t.question||'')+'</div><div class="meta">来源 '+esc(t.source||'AI 生成')+'</div>'+practiceLink(id)+'</div>';}
+function practiceLink(id){return id?'<a class="practice-start" href="#practice/'+esc(id)+'">开始练习</a>':'';}
+function practiceRead(){try{return JSON.parse(localStorage.getItem(PRACTICE_KEY)||'{}')}catch(e){return {}}}
+function practiceWrite(id,q,back){try{var s=practiceRead();s[id]={q:q,back:back||'#parse',at:Date.now()};var ks=Object.keys(s).sort(function(a,b){return (s[b].at||0)-(s[a].at||0)}).slice(0,24);var n={};ks.forEach(function(k){n[k]=s[k]});localStorage.setItem(PRACTICE_KEY,JSON.stringify(n));}catch(e){}}
+function practiceGet(id){var s=practiceRead();return s[id]&&s[id].q?s[id].q:null}
+function practiceKindOf(data){
+  return String((data&&data.kind)||'练习题');
+}
+function practiceIsAI(id,data){
+  return !!((data&&data.source&&String(data.source).indexOf('AI')>=0)||String(id||'').indexOf('ai-')===0);
+}
+/* 练习页：与整站同构的两栏卡片。
+ * 左栏是「题干 + 作答 + 答案」，右栏是题目信息（题型 / 难度 / 用时 / 来源 / 知识点）。
+ * 数据全部来自练习题对象本身（题库项由 core.js 生成，AI 项由 llm.js 归一化），
+ * 缺字段就整块不渲染，不编造。 */
+function openPractice(id,q){
+  if(!id) return;
+  var back=location.hash&&location.hash.indexOf('#practice/')!==0?location.hash:'#parse';
+  if(q){practiceMemory[id]=q;practiceWrite(id,q,back);}
+  var data=practiceMemory[id]||practiceGet(id)||(window.HWCore?.getPracticeQuestion?.(id));
+  var mount=document.getElementById('practiceMount');
+  if(!mount) return;
+  var backEl=document.getElementById('practiceBack');
+  if(backEl){ backEl.href=back; backEl.textContent='← 返回题目'; }
+  if(!data){
+    mount.innerHTML='<div class="practice-empty">找不到这道练习题（可能已过期）。<br>请回到解析页，从「四维参考题」或「AI 出题」里重新点一次「开始练习」。</div>';
+    switchView('practice',true); setScrollTop(0); return;
+  }
+  var choices=Array.isArray(data.options)?data.options:[];
+  var kind=practiceKindOf(data);
+  var isAI=practiceIsAI(id,data);
+  var srcLabel=String(data.source||(isAI?'AI 生成':'本地题库'));
+  var difficulty=String(data.difficulty||'—');
+  var minutes=(data.time_minutes==null?null:Number(data.time_minutes));
+  var kps=Array.isArray(data.knowledge_points)?data.knowledge_points.filter(Boolean):[];
+  var why=String(data.why||'');
+
+  // ---- 左栏：题干 ----
+  var html='<div class="practice-grid"><div class="practice-main">'
+    +'<div class="practice-crumb">练习题 · <b>'+esc(kind)+'</b></div>'
+    +'<div class="practice-kicker"><span class="practice-kind">'+esc(kind)+'</span>'
+    +'<span class="practice-src">'+esc(srcLabel)+'</span></div>'
+    +'<h3 class="practice-title" id="practiceTitle" tabindex="-1">'+esc(data.title||'练习题')+'</h3>'
+    +'<div class="practice-stem"><p class="practice-label">题目</p>'
+    +'<div class="practice-copy">'+esc(data.question||'')+'</div></div>';
+
+  // ---- 左栏：作答区 ----
+  if(choices.length){
+    html+='<div class="practice-ask"><p class="practice-label">选择答案</p><fieldset>'
+      +'<legend>选择答案</legend>'
+      +choices.map(function(x,i){
+        var L=String.fromCharCode(65+i);
+        return '<label class="practice-choice"><input type="radio" name="practice-choice" value="'+L+'">'
+          +'<span><b>'+L+'.</b> '+esc(x)+'</span></label>';
+      }).join('')
+      +'</fieldset></div>';
+  }else{
+    html+='<div class="practice-ask"><label class="practice-label" for="practiceInput">你的作答</label>'
+      +'<textarea id="practiceInput" placeholder="先写下思路：判断依据、化合价升降、守恒关系…"></textarea></div>';
+  }
+
+  // ---- 左栏：动作 + 答案 ----
+  html+='<div class="practice-actions">'
+    +'<button type="button" class="btn" id="practiceReveal" aria-controls="practiceAnswer" aria-expanded="false">查看答案</button>'
+    +'<span class="sp"></span>'
+    +'<button type="button" class="btn ghost" id="practiceRedo">重做本题</button>'
+    +'</div>'
+    +'<div class="practice-answer hidden" id="practiceAnswer"><h3>参考答案</h3>'
+    +'<div class="practice-copy">'+esc(data.answer||'—')+'</div>'
+    +(data.explanation?'<p class="practice-exp"><b>解析：</b>'+esc(data.explanation)+'</p>':'')
+    +(data.verification?'<p class="practice-note">'+esc(data.verification)+'</p>':'')
+    +'</div>';
+
+  // ---- 左栏：来源声明 ----
+  if(isAI){
+    html+='<p class="practice-note">本题由 AI 生成，题干与答案未经人工逐题核对；数值与方程式请以课本和课堂要求为准。</p>';
+  }else if(data.verification){
+    html+='<p class="practice-note">'+esc(data.verification)+'</p>';
+  }
+
+  // ---- 右栏：题目信息 ----
+  var kv='';
+  kv+='<div class="practice-kv"><span>题型</span><b>'+esc(kind)+'</b></div>';
+  kv+='<div class="practice-kv"><span>难度</span><b>'+esc(difficulty)+'</b></div>';
+  if(minutes&&isFinite(minutes)) kv+='<div class="practice-kv"><span>建议用时</span><b>'+minutes+' 分钟</b></div>';
+  kv+='<div class="practice-kv"><span>来源</span><b>'+esc(srcLabel)+'</b></div>';
+  html+='</div><aside class="practice-side">'
+    +'<div class="practice-card"><h3>题目信息</h3>'+kv+'</div>';
+  if(kps.length){
+    html+='<div class="practice-card"><h3>涉及知识点</h3><div class="practice-kps">'
+      +kps.slice(0,8).map(function(k){return '<span class="practice-kp">'+esc(k)+'</span>';}).join('')
+      +'</div></div>';
+  }
+  if(why){
+    html+='<div class="practice-card"><h3>为什么练这道</h3>'
+      +'<p class="practice-note" style="margin-top:0">'+esc(why)+'</p></div>';
+  }
+  html+='<div class="practice-card"><h3>做题建议</h3>'
+    +'<p class="practice-note" style="margin-top:0">先在纸上独立写完整过程，再点「查看答案」对照。'
+    +'对照时重点看：化合价升降是否对数、电子得失是否守恒、方程式的条件与状态符号是否写全。</p></div>'
+    +'</aside></div>';
+
+  mount.innerHTML=html;
+
+  var reveal=document.getElementById('practiceReveal');
+  if(reveal) reveal.addEventListener('click',function(){
+    document.getElementById('practiceAnswer').classList.remove('hidden');
+    this.setAttribute('aria-expanded','true');
+    this.textContent='已显示答案';
+    this.disabled=true;
+    this.classList.add('ghost');
+  });
+  var redo=document.getElementById('practiceRedo');
+  if(redo) redo.addEventListener('click',function(){
+    var ans=document.getElementById('practiceAnswer');
+    if(ans) ans.classList.add('hidden');
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="practice-choice"]'),function(r){r.checked=false;});
+    var ta=document.getElementById('practiceInput');
+    if(ta){ta.value='';ta.focus();}
+    var rv=document.getElementById('practiceReveal');
+    if(rv){rv.disabled=false;rv.classList.remove('ghost');rv.setAttribute('aria-expanded','false');rv.textContent='查看答案';}
+  });
+
+  switchView('practice',true); setScrollTop(0);
+  try{ document.getElementById('practiceTitle').focus({preventScroll:true}); }catch(e){}
+}
+
+/* ==================== 新手教程（spotlight 高亮引导） ====================
+ * 与"居中弹窗"的区别：遮罩挖一个洞，把要讲的那个元素露出来并抬高，
+ * 气泡贴着它显示，页面会先切到对应视图/页签再指过去。
+ * 内容只描述站内真实能力（18 个氧化还原反应 / 5 个化工流程 / 6 道有机题 /
+ * 3D 场景 / 知识速查 53 条 / 自测题池 / 118 元素周期表）。
+ */
+window.addEventListener('DOMContentLoaded', function(){
+  var TOUR_KEY = 'hw-tour-v1';
+  var layer = document.getElementById('tourLayer');
+  if(!layer) return;
+  var veilRect = document.getElementById('tourHoleRect');
+  var ring = document.getElementById('tourRing');
+  var bubble = document.getElementById('tourBubble');
+  var elTitle = document.getElementById('tourTitle');
+  var elBody = document.getElementById('tourBody');
+  var elStep = document.getElementById('tourStepNo');
+  var btnPrev = document.getElementById('tourPrev');
+  var btnNext = document.getElementById('tourNext');
+  var btnClose = document.getElementById('tourClose');
+  var chkDont = document.getElementById('tourDontAsk');
+  var idx = 0, lastFocus = null, targetEl = null, rafId = null;
+  var running = false;   // 引导是否在运行：关掉后要挡住延迟回调重新打标记
+  var stepTimers = [];   // 当前步骤的延迟重排定时器；换步/关闭时必须清掉
+
+  /* 每步＝一段说明 + 一个要指向的目标。
+   * sel 支持逗号分隔的多候选（取第一个可见的），因为不同题型下某些元素不存在。
+   * before 用来把页面切到"能看到这个元素"的状态。 */
+  var STEPS = [
+    {
+      t: '先看这里：输入题目',
+      sel: '#question',
+      before: function(){ switchView('parse'); setScrollTop(0); },
+      h: '<p>整个工具从<b>这个输入框</b>开始。把题目粘进来，或者用旁边的<b>「样例」</b>下拉快速挑一道。</p>'
+        + '<p>右侧按钮「导入图片识别」可以先拍照再识别成文字。</p>'
+        + '<div class="tour-tip">题库覆盖：18 个氧化还原反应 / 5 个化工流程 / 6 道有机题 / 若干 3D 场景题。</div>'
+    },
+    {
+      t: '第二步：点这里开始解析',
+      sel: '#submitBtn',
+      before: function(){
+        switchView('parse');
+        var ta = document.getElementById('question');
+        if(ta && !ta.value.trim()){
+          ta.value = '分析氧化还原反应 Zn + 2H+ = Zn2+ + H2 中的化合价变化与电子转移。';
+        }
+        setScrollTop(0);
+      },
+      h: '<p>点<b>「开始解析」</b>后，系统会自动识别反应、配平，并用独立引擎核对原子守恒与电子转移。</p>'
+        + '<p>我帮你先填好了一道锌与酸反应的题，待会儿可以直接点。</p>'
+        + '<div class="tour-tip">验真结论来自本地计算，不是模型自说自话。</div>'
+    },
+    {
+      t: '结果出来了：四个视角',
+      /* 窄屏上分析刚结束时页签条可能还没量到尺寸，补两个候选 */
+      sel: '#result .result-tabs, #result .tabs, #result-viz',
+      before: function(){
+        switchView('parse');
+        var res = document.getElementById('result');
+        if(res && res.classList.contains('hidden')){
+          var ta = document.getElementById('question');
+          if(ta && !ta.value.trim()){
+            ta.value = '分析氧化还原反应 Zn + 2H+ = Zn2+ + H2 中的化合价变化与电子转移。';
+          }
+          try { analyze({manual:true}); } catch(e){}
+        }
+      },
+      wait: 1200,
+      h: '<p>解析完成后是<b>四个页签</b>：交互可视化 / 三维动态视图 / 四维参考题 / 结构化解析。</p>'
+        + '<p>下面几步带你逐个看。</p>'
+    },
+    {
+      t: '交互可视化：看得见的反应',
+      sel: '#result-viz',
+      before: function(){ try{ switchTab('viz'); }catch(e){} },
+      h: '<p><b>拖动进度条</b>能看到反应物逐渐消耗、生成物逐渐出现，电子从还原剂流向氧化剂。</p>'
+        + '<p>下方还有「解释 · 分步讲解」，把每一步为什么这么做讲清楚。</p>'
+        + '<div class="tour-tip">先自己判断化合价升降，再用动画验证，比直接看答案记得牢。</div>'
+    },
+    {
+      t: '三维动态视图：转着看分子',
+      sel: '#result-v3d',
+      before: function(){ try{ switchTab('v3d'); }catch(e){} },
+      h: '<p>这里是<b>球棍模型</b>：可以拖动旋转、自动旋转、放大缩小。</p>'
+        + '<p>右侧「画面编号对照」把每个球对应到具体物质与配平系数；右上角还有<b>全屏</b>按钮。</p>'
+        + '<div class="tour-tip">装置图、晶体结构、有机物模型也都走这个页签。</div>'
+    },
+    {
+      t: '四维参考题：按学情推题',
+      sel: '#result-rec',
+      before: function(){ try{ switchTab('rec'); }catch(e){} },
+      h: '<p>这里按<b>变式 / 递进 / 补缺 / 对照</b>四类各推一道题，点「开始练习」进入独立练习页。</p>'
+        + '<p>配置 AI 后还能「AI 出 4 道题」，生成结果会先过质量校验，化学上错的会被拦下。</p>'
+        + '<div class="tour-tip">AI 生成的题会标注来源，数值仍以本地引擎为准。</div>'
+    },
+    {
+      t: '学习工具：速查与自测',
+      sel: '.hd-nav [data-view="tools"]',
+      before: function(){ switchView('tools'); },
+      h: '<p>顶部导航的<b>「学习工具」</b>里有两个东西：</p>'
+        + '<ul><li><b>知识速查</b>：53 条高频考点，分 9 个板块。</li>'
+        + '<li><b>练习自测</b>：动态生成的选择题，做完给正确率、错题回看与薄弱点分布。</li></ul>'
+        + '<div class="tour-tip">自测的错题可以一键存进「我的笔记」。</div>'
+    },
+    {
+      t: '我的笔记：自动归档 + 元素周期表',
+      sel: '.hd-nav [data-view="notes"]',
+      before: function(){ switchView('notes'); },
+      wait: 700,
+      h: '<p>解析过的题会自动落到<b>「我的笔记」</b>。右侧还有三块：历史记录、做题热力图、元素周期表。</p>'
+        + '<p><b>点周期表里任意元素</b>，能看到电子层排布、3D 电子云、常见产物与相关反应。</p>'
+        + '<div class="tour-tip">所有数据只存在你自己的浏览器里，可导出 Markdown / JSON 备份。</div>'
+    }
+  ];
+
+  function readState(){
+    try { return JSON.parse(localStorage.getItem(TOUR_KEY) || '{}') || {}; }
+    catch(e){ return {}; }
+  }
+  function writeState(o){
+    try { localStorage.setItem(TOUR_KEY, JSON.stringify(o || {})); } catch(e){}
+  }
+
+  /* ---------- 找目标元素 ---------- */
+  function findTarget(sel){
+    if(!sel) return null;
+    var parts = String(sel).split(',');
+    for(var i=0;i<parts.length;i++){
+      var el = document.querySelector(parts[i].trim());
+      if(!el) continue;
+      var r = el.getBoundingClientRect();
+      if(r.width > 4 && r.height > 4) return el;
+    }
+    return null;
+  }
+
+  /* ---------- 把目标滚到可见处 ----------
+   * 桌面端主内容区是独立滚动容器（.main-col），窄屏断点下它变成 overflow:visible，
+   * 真正滚动的是整页 —— 两种都要处理，否则窄屏上目标永远滚不过去。 */
+  function scrollTargetIntoView(el){
+    if(!el) return;
+    var pad = 96;
+    var r = el.getBoundingClientRect();
+    var vh = window.innerHeight;
+    if(r.top >= pad && r.bottom <= vh - pad) return;   // 已经在舒适区
+
+    var mc = document.querySelector('.main-col');
+    var scrollable = false;
+    try {
+      scrollable = !!(mc && /^(auto|scroll)$/.test(getComputedStyle(mc).overflowY));
+    } catch(e){ scrollable = false; }
+
+    if(scrollable){
+      var mr = mc.getBoundingClientRect();
+      var delta = r.top - mr.top - (mr.height - r.height) / 2;
+      mc.scrollTop = Math.max(0, mc.scrollTop + delta);
+    } else {
+      // 整页滚动：用即时滚动，别让 smooth 动画打断后续测量
+      var de = document.documentElement, old = de.style.scrollBehavior;
+      de.style.scrollBehavior = 'auto';
+      try {
+        var targetY = (window.pageYOffset || de.scrollTop || 0) + r.top - (vh - r.height) / 2;
+        window.scrollTo(0, Math.max(0, targetY));
+      } finally { de.style.scrollBehavior = old; }
+    }
+  }
+
+  /* ---------- 摆位：4 块遮罩拼洞 + 气泡避让 ---------- */
+  var PAD = 8;          // 洞比元素外扩的像素
+  var GAP = 14;         // 气泡与洞的间距
+
+  /* 把洞从上一位置平滑移到新位置。
+   * 用 JS 逐帧插值而不是 CSS 过渡：SVG 属性（x/y/width/height）在部分浏览器
+   * 上过渡不生效，而且这里要同时带动气泡与光圈，统一在一处推进最稳。 */
+  var animFrom = null, animTo = null, animT0 = 0, animDur = 300, animId = null;
+
+  function setHole(r){
+    var L = Math.round(r.left), T = Math.round(r.top);
+    var W = Math.max(0, Math.round(r.width)), H = Math.max(0, Math.round(r.height));
+    // 洞：SVG mask 里挖掉的矩形
+    veilRect.setAttribute('x', L);
+    veilRect.setAttribute('y', T);
+    veilRect.setAttribute('width', W);
+    veilRect.setAttribute('height', H);
+    // 光圈：与洞完全同一组坐标，同一帧写入，保证不脱队
+    ring.style.left = L + 'px';
+    ring.style.top = T + 'px';
+    ring.style.width = W + 'px';
+    ring.style.height = H + 'px';
+  }
+  function holeNow(){
+    var num = function(v){ var n = parseFloat(v); return isFinite(n) ? n : 0; };
+    return {
+      left: Math.max(0, num(veilRect.getAttribute('x'))),
+      top: Math.max(0, num(veilRect.getAttribute('y'))),
+      width: Math.max(0, num(veilRect.getAttribute('width'))),
+      height: Math.max(0, num(veilRect.getAttribute('height')))
+    };
+  }
+  function easeOutCubic(t){ return 1 - Math.pow(1 - t, 3); }
+
+  function animateHole(to, vw, vh){
+    if(animId) cancelAnimationFrame(animId);
+    animFrom = holeNow();
+    /* 上一状态是"无洞"（尺寸 0）时，起点用目标中心的一个零尺寸点，
+     * 让洞从中心展开 —— 比从 (0,0) 拉过来更自然，也不会出现跨屏斜切。 */
+    if(animFrom.width <= 0 || animFrom.height <= 0){
+      animFrom = {
+        left: to.left + to.width / 2,
+        top: to.top + to.height / 2,
+        width: 0,
+        height: 0
+      };
+    }
+    animTo = to;
+    animT0 = performance.now();
+    var step = function(now){
+      if(!running){ animId = null; return; }
+      var p = Math.min(1, (now - animT0) / animDur);
+      var e = easeOutCubic(p);
+      var cur = {
+        left: animFrom.left + (animTo.left - animFrom.left) * e,
+        top: animFrom.top + (animTo.top - animFrom.top) * e,
+        width: Math.max(0, animFrom.width + (animTo.width - animFrom.width) * e),
+        height: Math.max(0, animFrom.height + (animTo.height - animFrom.height) * e)
+      };
+      setHole(cur);
+      placeBubble(cur, vw, vh);
+      if(p < 1) animId = requestAnimationFrame(step);
+      else { animId = null; }
+    };
+    animId = requestAnimationFrame(step);
+  }
+
+  var layoutRetry = 0;
+
+  function layout(){
+    if(layer.hidden || !running) return;
+    var vw = window.innerWidth, vh = window.innerHeight;
+
+    if(!targetEl || !targetEl.isConnected){
+      /* 没目标：通常是上一步触发的解析/渲染还没完成。
+       * 整屏压暗、不显示光圈、气泡居中，并标一个"准备中"状态，
+       * 免得用户面对一个全暗的静止画面以为卡死了。 */
+      ring.hidden = true;
+      if(animId){ cancelAnimationFrame(animId); animId = null; }
+      setHole({ left: 0, top: 0, width: 0, height: 0 });
+      bubble.classList.add("is-waiting");
+      var okC = placeBubbleCentered(vw, vh);
+      if(!okC && layoutRetry < 12){
+        layoutRetry++;
+        requestAnimationFrame(layout);
+      } else if(okC){ layoutRetry = 0; }
+      return;
+    }
+    bubble.classList.remove("is-waiting");
+
+    /* 先确保目标在视口内，再测量：否则量到的是"还没滚过去"的坐标 */
+    var tr0 = targetEl.getBoundingClientRect();
+    if(tr0.top < 70 || tr0.bottom > vh - 70) scrollTargetIntoView(targetEl);
+    var r = targetEl.getBoundingClientRect();
+
+    var holeLeft = Math.max(0, r.left - PAD);
+    var holeRight = Math.min(vw, r.right + PAD);
+    /* 目标比视口还宽时（窄屏上的页签条就是这样），左右各留 2px 边距，
+     * 让洞明显是"框住内容"而不是贴着屏幕边缘变成整屏描边。 */
+    if(r.width + PAD * 2 > vw){
+      holeLeft = Math.max(2, holeLeft);
+      holeRight = Math.min(vw - 2, holeRight);
+    }
+    var hole = {
+      left: holeLeft,
+      top: Math.max(0, r.top - PAD),
+      width: Math.max(0, holeRight - holeLeft),
+      height: Math.min(vh, r.bottom + PAD) - Math.max(0, r.top - PAD)
+    };
+    ring.hidden = false;
+
+    /* 第一次显示直接就位，之后切换才做过渡（避免开场从 0 长出来） */
+    var first = !laidOnce;
+    laidOnce = true;
+    if(first){
+      if(animId){ cancelAnimationFrame(animId); animId = null; }
+      setHole(hole);
+      var okB = placeBubble(hole, vw, vh);
+      if(!okB && layoutRetry < 12){
+        layoutRetry++;
+        requestAnimationFrame(layout);
+      } else if(okB){ layoutRetry = 0; }
+    } else {
+      animateHole(hole, vw, vh);
+    }
+  }
+  var laidOnce = false;
+
+  function placeBubbleCentered(vw, vh){
+    var bw = bubble.offsetWidth, bh = bubble.offsetHeight;
+    if(bw < 20 || bh < 20) return false;
+    bubble.style.left = Math.round((vw - bw) / 2) + 'px';
+    bubble.style.top = Math.round((vh - bh) / 2) + 'px';
+    return true;
+  }
+
+  /* 气泡优先放在洞下方；下方放不下就上方；都放不下就贴空间大的一侧。
+   * 注意：hole 的字段是 {left, top, width, height}（与 setHole 一致），
+   * 不要再用 hole.right / hole.bottom —— 那两个字段已不存在，
+   * 读出来是 undefined，算出的 left 会变成 NaN，浏览器会直接忽略该样式，
+   * 气泡就停在旧位置不动（首次进入时表现为贴在左上角）。 */
+  function placeBubble(hole, vw, vh){
+    var bw = bubble.offsetWidth, bh = bubble.offsetHeight;
+    if(bw < 20 || bh < 20) return false;      // 还没排版，下一帧再摆
+
+    var margin = 12;
+    var hLeft = hole.left, hTop = hole.top;
+    var hRight = hole.left + hole.width;
+    var hBottom = hole.top + hole.height;
+
+    var spaceBelow = vh - hBottom - GAP - margin;
+    var spaceAbove = hTop - GAP - margin;
+
+    var left = hLeft + hole.width / 2 - bw / 2;
+    left = Math.max(margin, Math.min(vw - bw - margin, left));
+
+    var top;
+    if(spaceBelow >= bh) top = hBottom + GAP;
+    else if(spaceAbove >= bh) top = hTop - GAP - bh;
+    else top = (spaceBelow > spaceAbove) ? (hBottom + GAP) : (hTop - GAP - bh);
+
+    /* 硬约束：气泡必须完整落在视口内（窄屏上目标可能在很下方） */
+    if(bh > vh - margin * 2) top = margin;
+    else top = Math.max(margin, Math.min(vh - bh - margin, top));
+
+    bubble.style.left = Math.round(left) + 'px';
+    bubble.style.top = Math.round(top) + 'px';
+    bubble.style.maxHeight = (vh - margin * 2) + 'px';
+    return true;
+  }
+
+  /* ---------- 高亮目标 ---------- */
+  /* 清掉当前步骤所有还没执行的延迟回调。
+   * 不清的话，上一步的定时器会在下一步显示后触发，把高亮抢回去。 */
+  function clearStepTimers(){
+    for(var i=0;i<stepTimers.length;i++){ try{ clearTimeout(stepTimers[i]); }catch(e){} }
+    stepTimers = [];
+  }
+
+  function clearTargetHighlight(){
+    var prev = document.querySelectorAll('.tour-target');
+    for(var i=0;i<prev.length;i++) prev[i].classList.remove('tour-target');
+  }
+
+  function focusStep(){
+    var st = STEPS[idx];
+    elTitle.textContent = st.t;
+    elBody.innerHTML = st.h;
+    elStep.textContent = (idx + 1) + ' / ' + STEPS.length;
+    btnPrev.disabled = idx === 0;
+    btnNext.textContent = idx === STEPS.length - 1 ? '完成' : '下一步';
+    elBody.scrollTop = 0;
+    layer.hidden = false;
+    // 页面先切到该步需要的状态，再重新找目标（切换是同步的，但 3D/Vue 类渲染要等一下）
+    layoutRetry = 0;
+    clearStepTimers();          // 换步先作废上一步的延迟回调
+    try { if(st.before) st.before(); } catch(e){}
+    var apply = function(){
+      if(!running) return;          // 关掉后不再补标记，否则会残留 .tour-target
+      clearTargetHighlight();
+      targetEl = findTarget(st.sel);
+      if(targetEl){
+        targetEl.classList.add('tour-target');
+        scrollTargetIntoView(targetEl);
+        bubble.classList.remove('is-waiting');
+      } else {
+        /* 目标还没渲染出来（如刚触发解析）：只显示"正在准备"提示，不禁用按钮。
+         * 禁用会让用户点不动、误以为卡死；而翻页本身是安全的 ——
+         * 换步时 clearStepTimers() 会作废上一步的延迟回调。 */
+        bubble.classList.add('is-waiting');
+      }
+      layout();
+    };
+    apply();
+    /* 有些视图切换后布局才稳定（iframe/折叠面板 / 触发解析后要等结果渲染），
+     * 补两次重排。这两个定时器必须登记下来，换步时统一清掉。 */
+    stepTimers.push(setTimeout(apply, st.wait || 220));
+    stepTimers.push(setTimeout(apply, (st.wait || 220) + 360));
+  }
+
+  /* ---------- 打开 / 关闭 ---------- */
+  function open(){
+    running = true;
+    lastFocus = document.activeElement;
+    idx = 0;
+    chkDont.checked = !!readState().dontAsk;
+    document.documentElement.style.overflow = 'hidden';
+    focusStep();
+    setTimeout(function(){ try { btnClose.focus(); } catch(e){} }, 40);
+  }
+  function close(silent){
+    running = false;
+    clearStepTimers();
+    clearTargetHighlight();
+    targetEl = null;
+    layer.hidden = true;
+    document.documentElement.style.overflow = '';
+    var st = readState();
+    st.seen = true;
+    st.dontAsk = !!chkDont.checked;
+    writeState(st);
+    if(!silent && lastFocus && lastFocus.focus){ try{ lastFocus.focus(); }catch(e){} }
+  }
+  function next(){
+    if(idx < STEPS.length - 1){ idx++; focusStep(); }
+    else close();
+  }
+  function prev(){ if(idx > 0){ idx--; focusStep(); } }
+
+  btnNext.addEventListener('click', next);
+  btnPrev.addEventListener('click', prev);
+  btnClose.addEventListener('click', function(){ close(); });
+  chkDont.addEventListener('change', function(){
+    var st = readState(); st.dontAsk = !!chkDont.checked; writeState(st);
+  });
+  document.addEventListener('keydown', function(e){
+    if(layer.hidden) return;
+    if(e.key === 'Escape'){ e.preventDefault(); close(); }
+    else if(e.key === 'ArrowRight'){ e.preventDefault(); next(); }
+    else if(e.key === 'ArrowLeft'){ e.preventDefault(); prev(); }
+  });
+
+  // 窗口尺寸/滚动变化时重新摆位（引导期间用户仍可能滚动）
+  function scheduleLayout(){
+    if(layer.hidden) return;
+    if(rafId) cancelAnimationFrame(rafId);
+    rafId = requestAnimationFrame(layout);
+  }
+  window.addEventListener('resize', scheduleLayout);
+  window.addEventListener('scroll', scheduleLayout, true);
+  // 主容器是独立滚动容器，它的 scroll 不冒泡到 window，单独监听
+  var mcEl = document.querySelector('.main-col');
+  if(mcEl) mcEl.addEventListener('scroll', scheduleLayout, { passive: true });
+
+  var openBtn = document.getElementById('tourOpenBtn');
+  if(openBtn) openBtn.addEventListener('click', open);
+
+  // 首次访问自动弹一次；勾过「不再自动弹出」就不再打扰
+  var st0 = readState();
+  if(!st0.seen && !st0.dontAsk){
+    setTimeout(open, 800);
+  }
+});
+
+function routePractice(){var m=String(location.hash||'').match(/^#practice\/([a-z0-9_-]+)$/);if(m){openPractice(decodeURIComponent(m[1]));return true}return false;}
+function normalizeView(v){
+  v = String(v || '').replace('#', '');
+  if (v === 'sec-tools') return 'tools';   // 兼容旧书签
+  if (v === 'sec-ai') return 'ai';
+  if (v === 'sec-parse') return 'parse';
+  if (v === 'sec-notes' || v === 'notes' || v === 'tab-notes') return 'notes';
+  return VIEWS.indexOf(v) >= 0 ? v : 'parse';
+}
+function switchView(v,keepHash){
+  v = v==='practice'?'practice':normalizeView(v);
+  ['parse','tools','ai','notes','practice'].forEach(function(x){
+    var el = document.getElementById('view-' + x);
+    if (!el) return;
+    el.classList.toggle('hidden', x !== v);
+    // 每次切入重放淡入，与结果页签同一套节奏
+    if (x === v) { el.classList.remove('view-panel'); void el.offsetWidth; el.classList.add('view-panel'); }
+  });
+  /* 练习页是从「解析 → 四维参考题 / AI 出题」里进去的二级视图，
+   * 顶部导航没有它自己的一格；这时把「解析」点亮，表示人还在解析这条主线里，
+   * 否则四个导航项全灭，看起来像"哪个页面都不属于"。 */
+  var navKey = v === 'practice' ? 'parse' : v;
+  document.querySelectorAll('.hd-nav .nav-btn').forEach(function(b){
+    var on = b.getAttribute('data-view') === navKey;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  syncNavPill(navKey);
+  // 隐藏容器里初始化拿不到尺寸，切过来补挂载/重排
+  if (v === 'tools') {
+    if (window.HWKB && window.HWKB.mount) try { window.HWKB.mount(); } catch (e) {}
+    if (window.HWQuiz && window.HWQuiz.mount) try { window.HWQuiz.mount(); } catch (e) {}
+  }
+  // 笔记以前藏在解析结果页签里，切过来才挂载；现在是独立主视图，同样补一次
+  if (v === 'notes') {
+    if (window.HWNotes && window.HWNotes.mount) try { window.HWNotes.mount('notesRoot'); } catch (e) {}
+  }
+  // 地址栏同步，刷新/分享能停在同一个视图
+  if(!keepHash) try { if (history.replaceState) history.replaceState(null, '', '#' + v); } catch (e) {}
+  // 主内容区是独立滚动容器，切视图要把它的滚动位置归零（整页现在不滚动）
+  try { var mc = document.querySelector('.main-col'); if (mc) mc.scrollTop = 0; } catch (e) {}
+  /* 挂载完成后补一次校正：子模块可能改变布局（滚动条出现等）。
+   * 判断依据必须是"按钮的目标布局是否与上次记录不同"，
+   * 绝不能拿 pill.offsetLeft 比 —— 那是过渡中的当前值，永远判定为偏，
+   * 会导致每次切换都被 instant 重定位掐断动画。 */
+  (function(){
+    var nav = document.querySelector('.hd-nav');
+    if(!nav) return;
+    var btn = nav.querySelector('.nav-btn.active');
+    if(!btn) return;
+    var target = btn.offsetLeft + ',' + btn.offsetTop + ',' + btn.offsetWidth + 'x' + btn.offsetHeight;
+    if(target !== navPillTargetSig){
+      navPillTargetSig = target;
+      syncNavPill(navKey, {instant:true});
+    }
+  })();
+}
+
+/* 我的笔记现在是独立主视图，不再依赖"先解析一道题"：
+ * 没解析过也能进去看历史、导入 JSON 或读说明。 */
+function openNotes(){
+  switchView('notes');
+}
+
+/* 学习工具的二级页签：知识速查 / 练习自测。
+ * 按 data-tool 匹配而不是 textContent —— 改文案不该让高亮失效（结果页签那边踩过这个坑）。 */
+function switchTool(t){
+  ['kb','quiz'].forEach(function(x){
+    var el=document.getElementById('tool-'+x);
+    if(el) el.classList.toggle('hidden',x!==t);
+  });
+  document.querySelectorAll('#view-tools .tabs .tab').forEach(function(el){
+    var on = el.getAttribute('data-tool') === t;
+    el.classList.toggle('active', on);
+    el.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  // 模块在隐藏容器里初始化时拿不到尺寸，切过来补一次重排
+  if(t==='kb'&&window.HWKB&&window.HWKB.mount) try{window.HWKB.mount();}catch(e){}
+  if(t==='quiz'&&window.HWQuiz&&window.HWQuiz.mount) try{window.HWQuiz.mount();}catch(e){}
+}
+
+/* ---------- 错误提示 ---------- */
+function showErr(msg){
+  const box=document.getElementById('errBox');
+  document.getElementById('errMsg').textContent=msg;
+  box.classList.remove('hidden','ok');
+  // 错误条在主内容区顶部；整页不滚动，要滚的是主内容容器。
+  // 用 scrollIntoView 时指定最近的滚动祖先即可，但老浏览器对 block 支持不一致，这里手动兜底。
+  try{
+    var mc=document.querySelector('.main-col');
+    if(mc){ mc.scrollTo({top:0,behavior:'smooth'}); }
+    else { box.scrollIntoView({block:'center',behavior:'smooth'}); }
+  }catch(e){ try{ box.scrollIntoView(); }catch(e2){} }
+}
+function clearErr(){ document.getElementById('errBox').classList.add('hidden'); }
+
+/* ---------- iframe 高度自适应 ----------
+ * 模板自身是 height:100vh 的整屏页，外壳若给固定高度，要么留大片空白、
+ * 要么把内容裁掉（实测 3D 面板被裁 209px），还会出现「外层滚一次、内层再滚一次」的双滚动条。
+ * 这里量出模板内容的真实高度再回写 iframe。窄屏模板是自然流式长页，
+ * 同样按内容撑高——否则手机上框内只剩 600px，得先在框里滚、再在页面里滚。
+ */
+/* display:none 的页签里，iframe 的内容文档不参与布局，scrollHeight / offsetHeight
+ * 全是 0，于是 fit*Frame 直接早退，iframe 停在 CSS 兜底高度上（三维页就是 420px）。
+ * 首屏因此是"一个矮框里再滚一层"，切到该页签的瞬间才跳到正确高度。
+ * 下面这层包装在同一个任务里临时取消 hidden：强制布局会算，但任务没结束就还原，
+ * 浏览器中间不会绘制一帧，用户看不到闪烁。 */
+function withLayout(panelEl, fn){
+  if(!panelEl || !panelEl.classList || !panelEl.classList.contains('hidden')) return fn();
+  panelEl.classList.remove('hidden');
+  try{ return fn(); }
+  finally{ panelEl.classList.add('hidden'); }
+}
+function fitVizFrame(){
+  const f=document.getElementById('vizFrame');
+  if(!f) return;
+  let doc; try{ doc=f.contentDocument; }catch(e){ return; }
+  if(!doc||!doc.documentElement) return;
+  const h=withLayout(document.getElementById('tab-viz'),()=>Math.max(360,doc.documentElement.scrollHeight||0));
+  const capped=Math.min(h+2,3600);
+  if(Math.abs((parseFloat(f.style.height)||0)-capped)>8){ f.style.height=capped+'px'; }
+}
+/* ---------- 三维视图全屏 ----------
+ * 全屏对象选 .v3d-stage（iframe 的外层），不是 iframe 本身：
+ *   - 全屏的是 stage，按钮就在 stage 里，会一起进全屏，能点「退出全屏」；
+ *   - iframe 若直接全屏，浏览器只显示 iframe 内容，按钮在外部、够不着，
+ *     用户只能靠 Esc 退出（触屏设备上尤其别扭）。
+ * iframe 内部是 srcdoc 同源文档，全屏后它会按新的宽高重新排成
+ * 「画布 + 右侧知识点栏」两列，缩放/播放控件也原样保留 ——
+ * 所以这里不需要另做一套全屏 UI。 */
+function v3dFsElement(){
+  return document.fullscreenElement||document.webkitFullscreenElement||null;
+}
+function v3dShowStage(){
+  const st=document.getElementById('v3dStage'), note=document.getElementById('v3dNote');
+  if(st) st.hidden=false;
+  if(note){ note.hidden=true; note.innerHTML=''; }
+}
+function v3dShowNote(html){
+  const st=document.getElementById('v3dStage'), note=document.getElementById('v3dNote');
+  /* 说明态下先把全屏退掉：舞台都隐藏了，全屏留着只会看到一片空白 */
+  if(v3dFsElement()) v3dExitFullscreen();
+  if(st) st.hidden=true;
+  if(note){ note.hidden=false; note.innerHTML=html; }
+}
+function v3dExitFullscreen(){
+  const ex=document.exitFullscreen||document.webkitExitFullscreen;
+  if(ex) try{ ex.call(document); }catch(e){}
+}
+function v3dToggleFullscreen(){
+  const stage=document.getElementById('v3dStage');
+  if(!stage||stage.hidden) return;
+  if(v3dFsElement()){ v3dExitFullscreen(); return; }
+  const req=stage.requestFullscreen||stage.webkitRequestFullscreen;
+  if(!req){ showErr('当前浏览器不支持全屏，可以用 F11 放大后查看三维视图。'); return; }
+  try{
+    const p=req.call(stage);
+    if(p&&typeof p.catch==='function'){
+      p.catch(function(){ showErr('浏览器拒绝了全屏请求：请再点一次按钮，或按 F11。'); });
+    }
+  }catch(e){ showErr('进入全屏失败：'+(e&&e.message?e.message:e)); }
+}
+/* 给模板顶栏让出右侧空间，避免「全屏」按钮压住它自己的标题信息
+ * （模板顶栏右侧是「AI 生成 · 已经引擎验真」）。
+ * 普通态与全屏态都需要：按钮始终浮在同一个位置，只有文案变长变短。
+ * 做法是往 iframe 里注入一小段样式 —— 比改模板本身安全；
+ * 换题会重设 srcdoc，整个文档被替换，所以要在 load 里重新注入。 */
+function v3dInnerGutter(on){
+  try{
+    const f=document.getElementById('viz3dFrame');
+    if(!f||!f.contentDocument) return;
+    const d=f.contentDocument, id='v3dFsStyle';
+    let el=d.getElementById(id);
+    if(on){
+      if(!el){ el=d.createElement('style'); el.id=id; (d.head||d.documentElement).appendChild(el); }
+      /* 两套模板的顶栏类名不同：
+       *   氧化还原三维模板 → .head > .row1（右侧是"AI 生成·…"标签）
+       *   二维/流程模板      → .topbar（右侧是 .ai-notice）
+       * 两条都写上，避免只对其中一种生效。 */
+      el.textContent='.head .row1{padding-right:140px !important;}'
+        +'.head .ai{max-width:calc(100% - 130px);}'
+        +'.topbar{padding-right:140px !important;}'
+        +'.topbar .ai-notice{max-width:min(440px,calc(100vw - 480px));}';
+    }else if(el&&el.parentNode){
+      el.parentNode.removeChild(el);
+    }
+  }catch(e){ /* 跨源被拦就算了，按钮照样能用 */ }
+}
+/* 把全屏按钮摆到「自动旋转」正上方那块空白里：
+ *   - 右边缘与「自动旋转」对齐（模板右侧那一列控件的右边线）；
+ *   - 底边紧贴「自动旋转」上沿，留 6px 呼吸位。
+ * 位置必须运行时算：那块空白的高度取决于模板顶栏的实际高度，
+ * 而且普通态/全屏态的宽度差很多（画布区宽度不同），写死 top/right 一定错位。 */
+function v3dPlaceFsButton(){
+  const st=document.getElementById('v3dStage'), btn=document.getElementById('v3dFsBtn');
+  if(!st||!btn||st.hidden) return;
+  const sr=st.getBoundingClientRect();
+  if(sr.width<20) return;                       // 页签还没显示时量不到有效尺寸
+  let done=false;
+  try{
+    const f=document.getElementById('viz3dFrame');
+    const d=f&&f.contentDocument;
+    if(d){
+      const fr=f.getBoundingClientRect();
+      // 水平方向对齐「自动旋转」；某些场景题没有这一列按钮，就退回左侧分步条
+      const rot=d.getElementById('btnRot')||d.getElementById('stepper');
+      /* 垂直方向必须落在模板顶栏（.head）那条空白带里，不能碰到下面的画布。
+       * 早先是"贴着自动旋转上沿往上顶"，结果按钮下沿越过了顶栏分隔线、
+       * 压进视图区（顶栏高 71、按钮高 38，从 41 摆到 79，正好多出 8px）。 */
+      const head=d.querySelector('.head');
+      if(rot&&head){
+        const rr=rot.getBoundingClientRect();
+        const hr=head.getBoundingClientRect();
+        /* 坐标换算：rr / hr 是 iframe 内部的视口坐标，sr 是外层页面坐标，不能直接相减。
+         * 先把 iframe 相对 stage 的偏移加回去（全屏时该偏移为 0，普通态不为 0）。 */
+        const ox=fr.left-sr.left, oy=fr.top-sr.top;
+        /* 模板右列控件在宽屏是竖排（flex-direction:column），窄屏会变成横排（row）。
+         * 横排时「自动旋转」跑到左边去了，再按它对齐就会把按钮推到标题上
+         * （手机实测压住「题目可视化解析…」）——那时改成右上角固定 10px。 */
+        const tools=rot.parentElement;
+        const stacked=!tools || getComputedStyle(tools).flexDirection!=='column';
+        /* right 是相对容器右边缘的偏移，所以要用容器宽度减，不能用绝对坐标差。 */
+        const rightGap=stacked ? 10 : Math.round(sr.width-(rr.right+ox));
+        const h=btn.offsetHeight||38;
+        // 在顶栏内垂直居中；顶栏比按钮矮时（窄屏叠字）贴顶并留 4px
+        const headTop=Math.round(hr.top+oy), headH=Math.round(hr.height);
+        const top=headH>h+4 ? headTop+Math.round((headH-h)/2) : headTop+4;
+        btn.style.right=Math.max(8,rightGap)+'px';
+        btn.style.top=Math.max(4,top)+'px';
+        done=true;
+      }
+    }
+  }catch(e){ /* 跨源/未加载：落回 CSS 兜底值 */ }
+  if(!done){ btn.style.right=''; btn.style.top=''; }
+}
+
+/* 两个图标都是 1.4px 描边的角括号：向外=进入全屏，向内=退出全屏 */
+const V3D_ICON_OUT='<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor"'
+  +' stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+  +'<path d="M6 2H2v4M10 2h4v4M6 14H2v-4M10 14h4v-4"/></svg>';
+const V3D_ICON_IN='<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor"'
+  +' stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+  +'<path d="M2 6h4V2M14 6h-4V2M2 10h4v4M14 10h-4v4"/></svg>';
+
+function v3dSyncFsButton(){
+  const btn=document.getElementById('v3dFsBtn');
+  const on=!!v3dFsElement();
+  v3dInnerGutter(on);
+  if(btn){
+    btn.innerHTML=(on?V3D_ICON_IN:V3D_ICON_OUT)+'<span class="tx">'+(on?'退出全屏':'全屏')+'</span>';
+    btn.title=on?'退出全屏（Esc）':'全屏观看（Esc 退出）';
+    btn.setAttribute('aria-pressed',on?'true':'false');
+  }
+  [60,200,600].forEach(function(t){ setTimeout(v3dPlaceFsButton,t); });
+  if(on){
+    /* 让 iframe 里的模板立刻按新尺寸重排一次：
+       全屏改变的是 stage 的盒尺寸，iframe 自身的 resize 事件偶尔晚一拍，
+       这里主动补一次 resize，画布就能马上铺满，而不是等下一次窗口事件。 */
+    setTimeout(function(){
+      const f=document.getElementById('viz3dFrame');
+      try{ if(f&&f.contentWindow) f.contentWindow.dispatchEvent(new Event('resize')); }catch(e){}
+    },60);
+  }else{
+    /* 退出全屏后回到"按内容定高"，否则会残留全屏时的高度 */
+    setTimeout(fit3dFrame,60);
+  }
+}
+document.addEventListener('fullscreenchange',v3dSyncFsButton);
+document.addEventListener('webkitfullscreenchange',v3dSyncFsButton);
+/* Esc 退出全屏是浏览器原生行为，正常浏览器都支持；
+ * 少数内嵌 WebView 不转发这个按键，这里再兜一层（有则重复触发也无害）。 */
+document.addEventListener('keydown',function(e){
+  if(e.key==='Escape'&&v3dFsElement()) v3dExitFullscreen();
+});
+
+function fit3dFrame(){
+  const f=document.getElementById('viz3dFrame');
+  if(!f) return;
+  let doc; try{ doc=f.contentDocument; }catch(e){ return; }
+  if(!doc||!doc.documentElement) return;
+  /* 三维页的右栏（画面编号对照 + CPK 图例 + 化合价表）是 iframe 脚本后建的，
+     而且 .panel 本身是 flex:1 的消息列 —— 它的 scrollHeight 会随 iframe 高度一起长。
+     直接量 scrollHeight 就成了"量一次、改高、高度又变"的追着跑。
+     这里把 panel 临时改成 height:auto，量它"内容真正需要多高"，再算总高。
+     整个测量在同一个任务里完成，浏览器不会绘制中间态。 */
+  const h=withLayout(document.getElementById('tab-v3d'),()=>{
+    /* 量之前先把右侧面板的「限高+内滚」解开（窄屏堆叠时面板在画布下方）。
+       不解开量到的是被裁过的框高，iframe 就永远比内容短一截，
+       canvas 被挤成 384px、面板里再滚一层 —— 就是「框里滚一次框外再滚一次」。
+       改完在同一个任务里还原样式，浏览器不会绘制中间态。 */
+    const panel=doc.querySelector('.panel'), head=doc.querySelector('.head'), bar=doc.querySelector('.dynbar');
+    if(!panel||!head) return 0;
+    const pc=panel.style.height, pm=panel.style.maxHeight, po=panel.style.overflow;
+    panel.style.height='auto'; panel.style.maxHeight='none'; panel.style.overflow='visible';
+    /* 与 _view3d.src.html 的断点保持一致（1020）：
+       这个 iframe 在 1440 三栏视口里只有 ~724px 宽，横排「画布 + 320px 面板」
+       会把画布压成 637×893 的竖条，所以 1020 以下模板自己改成上下堆叠，
+       这里也要按堆叠模式量文档高度。 */
+    const narrow = f.contentWindow && f.contentWindow.innerWidth<=1020;
+    let out;
+    if(narrow){
+      /* 窄屏是上下堆叠的自然流式页。这里必须量 body 的内容高度：
+         documentElement.scrollHeight 永远不会小于 iframe 自身高度，
+         拿它当目标值就成了「量一次长一次」的正反馈（实测一路涨到 1379px，
+         底下留出 300px 空白）。html/body 在窄屏下已经是 height:auto，
+         所以 body.scrollHeight 才是真正的内容高度。 */
+      const bh=Math.max(doc.body ? doc.body.scrollHeight : 0, 420);
+      out = bh;
+    }else{
+      const ph=panel.scrollHeight;
+      const hh=head.offsetHeight||0, bh2=bar?bar.offsetHeight:0;
+      out = ph ? Math.max(420, Math.min(1240, ph+hh+bh2+4)) : 0;
+    }
+    panel.style.height=pc; panel.style.maxHeight=pm; panel.style.overflow=po;
+    return out;
+  });
+  if(!h) return;
+  const capped=Math.min(h,3600);
+  if(Math.abs((parseFloat(f.style.height)||0)-capped)>4){ f.style.height=capped+'px'; }
+  v3dPlaceFsButton();
+}
+window.addEventListener('resize',()=>{ fitVizFrame(); fit3dFrame(); });
+var analyzing=false;
+/* 用户是否主动发起了本次解析：只有 true 时，解析完成才把主内容滚到结果区。
+ * 首次进页面/恢复上次状态时是 false，保持用户当前视口不动。 */
+var userInitiatedAnalyze=false;
+async function analyze(opts){
+  userInitiatedAnalyze = !!(opts && opts.manual);
+  if(analyzing) return;
+  const q=document.getElementById('question').value.trim();
+  if(q.length<2){showErr('题目太短：至少输入 2 个字，最好包含完整的化学式或反应描述。');return;}
+  clearErr();
+  const btn=document.getElementById('submitBtn');
+  const old=btn.textContent;
+  btn.disabled=true;btn.textContent='解析中…';
+  document.getElementById('result').classList.add('hidden');
+  analyzing=true;
+  try{
+    const wrong=document.getElementById('wrong').value.split(/[,，]/).map(s=>s.trim()).filter(Boolean);
+    // 本地精确命中优先；其余题目在已配置 AI 时交给模型。
+    const d=await window.HWViz.analyzeAuto(q,document.getElementById('answer').value,wrong);
+    analyzedQuestion=q; render(d);
+    // 右栏实时状态：题型 + 验真结论，切页签也能看到结果概览
+    (function(){
+      var el=document.getElementById('sideStatus'); if(!el) return;
+      var type=d.type==='flow'?'化工流程':(d.type==='organic'?'有机/高分子':(d.type==='lab'?'3D 实验装置':(d.type==='crystal'?'3D 晶体/大分子':(d.type==='org3d'?'3D 有机物':'氧化还原'))));
+      if(d.type==='general'){el.textContent=(d.payload.category||'通用化学题')+' ｜ AI 解析 ｜ 未经本地验真';return;}
+      var lv=d.parse&&d.parse.match_level;
+      var verdict=lv==='none'?'未匹配到内置题库':((d.verify&&d.verify.passed)?'本地验真通过':'验真未通过');
+      el.textContent=type+' ｜ '+(d.ai_used?'AI 识别 + 本地验真':'本地解析')+' ｜ '+verdict;
+    })();
+    // 解析结果属于「解析」视图：如果用户正停在学习工具 / AI 接入页，要自动切回来，
+    // 否则点了「开始解析」却什么都没发生（结果被藏在另一个视图里）。
+    switchView('parse');
+    document.getElementById('result').classList.remove('hidden');
+    // 换了一道题，各页签的内容高度全变了，上一题记下的滚动位置已经没有意义，先清掉。
+    TAB_SCROLL = {}; CUR_TAB = '';
+    // 装置/晶体/有机物结构这三类没有二维页（viz_html 为空），内容全在三维页里。
+    // 早先固定切到「交互可视化」，用户看到的是一张空卡片，必须自己再点一次页签。
+    switchTab(d.type==='lab'||d.type==='crystal'||d.type==='org3d'||(d.ai_used&&d.viz3d_html) ? 'v3d' : 'viz');
+    // 解析完落到「解析与验真」顶部：用户刚点了按钮，期望看到结果而不是输入框。
+    // 这里只滚主内容容器，且只在结果区确实在可视区外时才滚，避免小屏上无谓跳动。
+    (function(){
+      var res = document.getElementById('result');
+      var mc = document.querySelector('.main-col');
+      if(!res || !mc) return;
+      var resTop = res.getBoundingClientRect().top - mc.getBoundingClientRect().top;
+      /* 只有"用户主动点了开始解析"才滚到结果区；
+       * 首次自动/恢复渲染（用户没交互过）保持原位，免得一进来就被弹走。 */
+      if(userInitiatedAnalyze && (resTop > 40 || resTop < -8)) scrollMainTo(res, 12);
+    })();
+    // 首屏渲染后再量一次，否则拿到的是空文档高度
+    setTimeout(fitVizFrame,120);
+    setTimeout(fitVizFrame,360);
+    // 解析过的题自动进历史 + 自动进笔记（静默失败，不影响主流程）
+    if(window.HWNotes){
+      try{ if(window.HWNotes.addHistory) window.HWNotes.addHistory(q,d); }catch(e){}
+      try{ if(window.HWNotes.addFromResult) window.HWNotes.addFromResult(q,d); }catch(e){}
+    }
+  }catch(e){
+    const msg=(e&&e.message)?e.message:String(e);
+    showErr('解析失败：'+msg+'。如果这是内置样例之外的题目，可先点下方样例确认功能正常，再把常见错误反馈给老师。');
+    console.error(e);
+  }
+  finally{analyzing=false;btn.disabled=false;btn.textContent=old||'开始解析';}
+}
+/* ---------- AI 增强块（讲解 / 出题）----------
+ * 只在 AI 已启用且本次结果来自 AI（另有按钮可手动触发）时出现，
+ * 纯离线模式下这里完全不渲染，页面体积与行为与旧版一致。 */
+var CUR=null;
+function aiReady(){ return !!(window.HWLLM && window.HWLLM.isReady()); }
+/* 运行模式提示：默认收进一个折叠块。
+ * 它原本是一条整宽的黄色警示条，长期占在首屏；但它与头部那个来源胶囊是同一件事，
+ * 只在"学生要判断该不该信这些数值"时才需要展开看。 */
+function modeFold(inner){
+  if(!inner) return '';
+  return '<details class="ov-mode"><summary>运行模式与校验说明</summary>'
+    +inner.replace(/class="warn"/g,'class="warn" style="margin:8px 0;background:transparent;border:none;padding:0"')
+    +'</details>';
+}
+
+function aiExtraHtml(d){
+  if(!aiReady()) return '';
+  var st=window.HWLLM.state;
+  var busy=st&&st.busy;
+  return '<div class="ai-block" id="aiBlock">'
+    +'<div class="ai-block-head"><b>AI 增强</b>'
+    +'<span class="meta">用 '+esc(window.HWLLM.getConfig().model)+' 生成讲解与练习题；数值仍以本地引擎验真为准</span></div>'
+    +'<div class="ai-actions" style="margin:8px 0 0;">'
+    +(d.parse?.reaction?'<button class="btn ghost" onclick="aiExplain()"'+(busy?' disabled':'')+'>生成分步讲解</button>':'')
+    +'<button class="btn ghost" onclick="aiQuestions()"'+(busy?' disabled':'')+'>AI 出 4 道题</button>'
+    +'</div>'
+    +'<div id="aiOut"></div></div>';
+}
+async function aiExplain(){
+  if(!aiReady()){ showErr('先在「AI 接入」里启用并保存配置。'); return; }
+  var out=document.getElementById('aiOut');
+  if(!out||!CUR) return;
+  out.innerHTML='<div class="ai-loading">正在请求模型…</div>';
+  try{
+    var r=await window.HWLLM.explain(CUR.parse.reaction,CUR.payload);
+    var html='<div class="ai-result">'+(r.summary?'<div class="ai-sum">'+esc(r.summary)+'</div>':'');
+    /* 渲染时再兜一次底：只有标题就只画标题，只有正文就只画正文，
+     * 两者都没有的条目直接跳过 —— 绝不再产出"1. 后面跟一行空白"的空行。
+     * （空行的成因是旧版把字符串步骤当成 {title,detail} 读，两个字段都取到 undefined） */
+    if(r.steps&&r.steps.length){
+      var lis=r.steps.map(function(s){
+        var t=typeof s==='string'?s:String((s&&s.title)||'');
+        var d=typeof s==='string'?'':String((s&&s.detail)||'');
+        if(!t&&!d) return '';
+        if(!t) return '<li><div class="ai-step-text">'+esc(d)+'</div></li>';
+        if(!d) return '<li><b>'+esc(t)+'</b></li>';
+        return '<li><b>'+esc(t)+'</b><div>'+esc(d)+'</div></li>';
+      }).filter(Boolean);
+      if(lis.length) html+='<ol class="ai-steps">'+lis.join('')+'</ol>';
+    }
+    if(r.phenomenon) html+='<div class="ai-line"><b>现象：</b>'+esc(r.phenomenon)+'</div>';
+    if(r.application) html+='<div class="ai-line"><b>应用：</b>'+esc(r.application)+'</div>';
+    if(r.mistakes&&r.mistakes.length) html+='<div class="ai-line"><b>易错点：</b>'+esc(r.mistakes.join('；'))+'</div>';
+    html+='</div>';
+    out.innerHTML=html;
+  }catch(e){ out.innerHTML='<div class="ai-msg bad show">'+esc(e&&e.message?e.message:e)+'</div>'; }
+}
+/* 质量校验拦下的题目说明：只在有拒绝时出现，且合并同类原因，最多列 3 类。
+ * 系统没拦满 4 道时也可能因为模型这一轮就只给了这么几道，所以文案要说"够用就点题"，
+ * 不催用户必须凑满。 */
+function rejectsHtml(got,want){
+  var rej=(window.HWLLM&&window.HWLLM.state&&window.HWLLM.state.rejects)||[];
+  if(!rej.length||got>=want) return '';
+  var map={};
+  rej.forEach(function(r){ map[r.reason]=(map[r.reason]||0)+1; });
+  var lines=Object.keys(map).slice(0,3).map(function(k){ return esc(k)+(map[k]>1?' ×'+map[k]:''); });
+  /* 用 ai-hint 而不是 ai-msg.wait：后者带转圈的"正在等待"动画，
+     这里是要说明一件已经结束的事，转圈会让人以为还在跑。 */
+  return '<div class="ai-hint" style="margin-top:14px">这一轮有 '+rej.length+' 道题没通过质量校验'
+    +'（'+lines.join('；')+'），所以只显示 '+got+' 道。可再点一次「AI 出 4 道题」重新生成。</div>';
+}
+
+async function aiQuestions(){
+  if(!aiReady()){ showErr('先在「AI 接入」里启用并保存配置。'); return; }
+  var out=document.getElementById('aiOut');
+  if(!out||!CUR) return;
+  var trigger=document.querySelector('#aiBlock button[onclick="aiQuestions()"]');
+  if(trigger?.disabled) return;
+  if(trigger) trigger.disabled=true;
+  var previous=out.innerHTML;
+  out.innerHTML='<div class="ai-loading" role="status">正在让模型出题…</div>';
+  try{
+    var weak=(CUR.diagnosis&&CUR.diagnosis.weak_points)||[];
+    var current=CUR; var items=await window.HWLLM.generateQuestions(CUR.parse?.reaction,weak,4,{question:analyzedQuestion,category:CUR.payload?.category||CUR.type});
+    if(current!==CUR) return;
+    if(!items||!items.length){ out.innerHTML='<div class="ai-msg bad show">模型没有返回可用题目，再试一次。</div>'; return; }
+    out.innerHTML='<div>'
+      +items.map(function(t,i){
+        var id='ai-'+Date.now().toString(36)+'-'+i; practiceMemory[id]=t; practiceWrite(id,t,'#parse');
+        var kind=t.kind||'练习题';
+        return '<div class="ai-q"><span class="kind">'+esc(kind)+'</span> <b>'+esc(t.title||'')+'</b>'
+          +'<div class="q">'+esc(t.question||'')+'</div>'
+          +'<div class="meta">难度 '+esc(t.difficulty||'—')+' ｜ 约 '+(t.time_minutes||5)+' 分钟 ｜ 来源 '+esc(t.source||'AI 生成')+'</div>'
+          +(t.why?'<div class="why">💡 '+esc(t.why)+'</div>':'')+practiceLink(id)+'</div>';
+      }).join('')+'</div>'
+      /* 有题被质量校验拦下时，明确告诉用户"为什么少了"。
+       * 不解释的话，用户只会觉得"又要我重试"，反复点也还是这个数。 */
+      +rejectsHtml(items.length,4);
+  }catch(e){ out.innerHTML='<div class="ai-msg bad show" role="alert">'+esc(e&&e.message?e.message:e)+'</div>'+previous; }
+  finally{if(trigger) trigger.disabled=false;}
+}
+
+function render(d){
+  CUR=d;
+  document.getElementById('result').classList.toggle('general-result',d.type==='general');
+  document.getElementById('resultTitle').textContent=d.type==='general'?'AI 题目解析':'解析与验真';
+  if(d.type==='general'){
+    const p=d.payload;
+    const items=(p.steps||[]).map(s=>'<li>'+esc(s)+'</li>').join('');
+    const chips=(p.knowledge_points||[]).map(k=>'<span class="chip">'+esc(k)+'</span>').join('');
+    document.getElementById('overview').innerHTML='<div><span class="badge mid">AI 解析 · 未经本地验真</span> <span class="meta">'+esc(p.category)+'</span></div>'
+      +'<div class="equation" style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(p.answer)+'</div>'
+      +(chips?'<div>'+chips+'</div>':'')
+      +(items?'<h3>分步解析</h3><ol class="ai-steps">'+items+'</ol>':'')
+      +modeFold((d.warnings||[]).map(w=>'<div class="warn">'+esc(w)+'</div>').join(''))+aiExtraHtml(d);
+    document.getElementById('tab-viz').innerHTML='<div class="meta">本题为通用化学题，请查看上方答案和分步解析，不生成无关反应动画。</div>';
+    /* 只切换"舞台/说明"的显隐，不要 innerHTML 整体覆盖 ——
+     * 那样会把 .v3d-stage 连同全屏按钮一起删掉，下次切回来按钮就没了。 */
+    v3dShowNote('此题不适用反应球棍动画。');
+    document.getElementById('recList').innerHTML='<div class="meta">暂无本地配套参考题。</div>';
+    document.getElementById('parseInfo').innerHTML='<p><b>题型：</b>'+esc(p.category)+'</p><p><b>答案：</b>'+esc(p.answer)+'</p><ol>'+items+'</ol>';
+    return;
+  }
+  const v=d.verify,p=d.payload;
+  const isFlow=d.type==='flow', isOrganic=d.type==='organic';
+  const isParts3d=d.type==='lab'||d.type==='crystal'||d.type==='org3d';
+  const simpleType=isFlow||isOrganic||isParts3d;  // 非氧化还原题型：没有四维参考题/氧化剂还原剂
+  // 三态徽章：本地库没命中时不能挂一个绿勾，那是"假通过"
+  const lvl=d.parse&&d.parse.match_level;
+  const okLabel=isFlow?'✓ 流程核对通过':(isOrganic?'✓ 结构式核对通过':(isParts3d?'✓ 结构已就绪':'✓ 验真通过'));
+  const badge = (lvl==='none')
+    ? '<span class="badge mid">— 未匹配到内置反应</span>'
+    : (v.passed?'<span class="badge ok">'+okLabel+'</span>':'<span class="badge bad">✗ 验真未通过</span>');
+  let checks='<div class="checks-wrap"><table style="width:100%;font-size:12.5px;border-collapse:collapse;table-layout:fixed;">';
+  checks+='<colgroup><col style="width:auto"><col style="width:124px"><col style="width:124px"><col style="width:52px"></colgroup>';
+  checks+='<tr style="background:#f1f3f2;"><th style="text-align:left;padding:5px;">校验项</th><th>反应物/引擎值</th><th>生成物/页面值</th><th>结果</th></tr>';
+  (v.checks||[]).forEach(c=>{
+    const a=(c.engine!==null&&c.engine!==undefined)?c.engine:((c.left!==null&&c.left!==undefined)?c.left:'—');
+    const b=(c.scene!==null&&c.scene!==undefined)?c.scene:((c.right!==null&&c.right!==undefined)?c.right:'—');
+    // 明细原来塞在 title 里，触屏没有 hover 等于没有；直接显示在检查项下方
+    const det=c.detail?('<span style="display:block;margin-top:3px;font-size:12px;color:var(--muted);line-height:1.6;font-weight:400;word-break:break-word;">'+esc(c.detail)+'</span>'):'';
+    checks+='<tr'+(c.passed?'':' style="background:#f6f1f0;"')+'><td style="padding:8px 6px;word-break:break-word;">'+esc(c.name)+det+'</td>'+
+      '<td style="text-align:center;padding:8px 4px;word-break:break-word;">'+esc(a)+'</td>'+
+      '<td style="text-align:center;padding:8px 4px;word-break:break-word;">'+esc(b)+'</td>'+
+      '<td style="text-align:center;font-weight:700;color:'+(c.passed?'var(--ok)':'var(--bad)')+'">'+(c.passed?'✓':'✗')+'</td></tr>';
+  });
+  checks+='</table></div>';
+  const nPass=(v.checks||[]).filter(c=>c.passed).length, nAll=(v.checks||[]).length;
+  const checksFold = nAll
+    ? '<details class="fold"><summary>验真明细（'+nPass+'/'+nAll+' 项通过）</summary><div class="fold-body">'+checks+'</div></details>'
+    : '<div class="meta" style="margin-top:10px;">无验真明细（本次未执行可比对的校验项）</div>';
+  const warnHtml=(d.warnings||[]).map(w=>'<div class="warn">⚠ '+esc(w)+'</div>').join('');
+  const kps=(d.parse.knowledge_points||[]).map(k=>'<span class="chip">'+esc(k)+'</span>').join('');
+  // 现象与应用原来各占一段带框的正文，页面一打开就是一大片文字；
+  // 收进折叠块后，首屏只剩"结论 + 方程 + 四个关键数值"。
+  const detailFold = (isFlow||isOrganic||isParts3d)
+    ? ''
+    : '<details class="fold"><summary>实验现象与实际应用</summary><div class="fold-body">'
+    +'<div class="info-block"><b>实验现象：</b><div class="box">'+esc(p.phenomenon||'—')+'</div></div>'
+    +'<div class="info-block"><b>实际应用：</b><div class="box">'+esc(p.application||'—')+'</div></div>'
+    +'</div></details>';
+  // 化工流程 / 有机高分子：用专用解析页替换二维 iframe 在概览下方的主视觉
+  const typeHtml = (isFlow ? d.flow_html : (isOrganic ? d.organic_html : '')) || '';
+  /* 头部只留"结论 + 来源"两件事：早先是「✓验真通过」+「模式：frontend-demo(零依赖·化学专用)」
+   * +「本地库」三段并排，说的其实是同一句话。运行模式移进 title 与下方折叠说明。 */
+  document.getElementById('overview').innerHTML=
+    '<div class="ov-head">'+badge
+    +'<span class="ov-src" title="运行模式：'+esc(d.mode)+'">'+(d.ai_used?'AI 识别 · 本地复核':'本地引擎验真')+'</span>'
+    +'</div>'
+    +(d.ai_answer?'<div class="ai-result"><b>原题答案（AI）</b><div style="white-space:pre-wrap">'+esc(d.ai_answer.answer)+'</div><ol class="ai-steps">'+(d.ai_answer.steps||[]).map(s=>'<li>'+esc(s)+'</li>').join('')+'</ol><div class="meta">三维为原子重排示意，守恒核对不代表实际反应机理或原题答案已验证。</div></div>':'')
+    +'<div class="equation">'+esc(p.equation)+'</div>'
+    +'<div class="kv">'
+    +(isFlow
+      ? '<div><div class="k">流程主题</div><div class="v">'+esc(p.category)+'</div></div>'
+        +'<div><div class="k">包含步骤</div><div class="v">'+((p.steps||[]).length)+' 步</div></div>'
+        +'<div><div class="k">题型</div><div class="v">工业流程</div></div>'
+        +'<div><div class="k">核对</div><div class="v">'+nPass+'/'+nAll+'</div></div>'
+      : isOrganic
+      ? '<div><div class="k">反应类型</div><div class="v">'+esc(p.category)+'</div></div>'
+        +'<div><div class="k">代表物</div><div class="v">'+esc(p.monomer||p.category)+'</div></div>'
+        +'<div><div class="k">题型</div><div class="v">有机/高分子</div></div>'
+        +'<div><div class="k">核对</div><div class="v">'+nPass+'/'+nAll+'</div></div>'
+      : isParts3d
+      ? '<div><div class="k">场景</div><div class="v">'+esc(d.parse&&d.parse.model||p.title)+'</div></div>'
+        +'<div><div class="k">类型</div><div class="v">'+(d.type==='lab'?'实验装置':(d.type==='crystal'?'晶体/大分子':'有机物结构'))+'</div></div>'
+        +'<div><div class="k">部件</div><div class="v">'+((p.partsScene&&p.partsScene.parts||[]).length)+' 个</div></div>'
+        +'<div><div class="k">交互</div><div class="v">剖切·分解·分步</div></div>'
+      : '<div><div class="k">反应类型</div><div class="v">'+esc(p.category)+'</div></div>'
+        +'<div><div class="k">转移电子</div><div class="v">'+esc(p.electron_transfer)+' e⁻</div></div>'
+        +'<div><div class="k">氧化剂</div><div class="v">'+esc(p.oxidant)+'</div></div>'
+        +'<div><div class="k">还原剂</div><div class="v">'+esc(p.reductant)+'</div></div>'
+    )+'</div>'
+    +(kps?'<div style="margin-top:12px;">'+kps+'</div>':'')
+    +(typeHtml?'<div class="card" style="margin-top:14px;padding:0;overflow:hidden;background:#fff;border:1px solid var(--line);border-radius:12px;">'+typeHtml+'</div>':'')
+    +detailFold+checksFold+modeFold(warnHtml)
+    +aiExtraHtml(d);
+
+  // 面板高度要等模板里的字体与图例排完才稳定，所以分几次量（不重复叠加监听）
+  const refit=()=>{ fitVizFrame(); fit3dFrame(); [120,400,900].forEach(t=>setTimeout(()=>{ fitVizFrame(); fit3dFrame(); },t)); };
+  // 装置/晶体/有机物这三类只有三维页，viz_html 是空串。早先照样把空串塞进「交互可视化」，
+  // 用户切回来只看到一张白卡。这里给它们一个说明占位，并保证下次渲染能把 iframe 还原。
+  const tabViz=document.getElementById('tab-viz');
+  let frame=document.getElementById('vizFrame');
+  if(isParts3d && !d.viz_html){
+    tabViz.innerHTML='<div class="meta" style="padding:26px 8px;text-align:center;line-height:1.9;">'
+      +'本题是 3D 场景题（'+(d.type==='lab'?'实验装置':(d.type==='crystal'?'晶体/大分子':'有机物结构'))+'），'
+      +'主视觉在「三维动态视图」页签：可拖拽旋转、滚轮缩放，并用剖切 / 分解 / 分步观察。'
+      +'<br>（'+(p.title||d.parse&&d.parse.model||'')+'）</div>';
+    frame=null;
+  }else{
+    if(!frame){
+      tabViz.innerHTML='<iframe id="vizFrame" title="可视化解析"></iframe>';
+      frame=document.getElementById('vizFrame');
+    }
+    frame.srcdoc=d.viz_html||'';
+    frame.addEventListener('load',function onload(){ frame.removeEventListener('load',onload); refit(); });
+  }
+  // 流程 / 有机题没有三维动画：整个页签换成说明占位，避免误挂不相关的球棍模型。
+  // 3D 场景题（装置/晶体/有机物结构）则相反：三维页就是它的主视觉，必须挂 iframe。
+  // 先重建 tab-v3d 的内容，再取 iframe 引用设 srcdoc，否则会配置到一个已被移除的节点上。
+  const no3d=isFlow||isOrganic;  // 3D 场景题不走这里——它们有 viz3d_html
+  if(no3d){
+    v3dShowNote('⚠ 题型说明：三维球棍动画目前只用于氧化还原反应。'
+      +'本题是'+(isFlow?'化工流程':(isOrganic?'有机/高分子':'其他'))+'题，'
+      +'请在「交互可视化」页签查看'+(isFlow?'流程转化图':(isOrganic?'结构式拼装':'解析'))+'。');
+  } else {
+    /* iframe 现在常驻在标记里（不再每次重建），只重置 srcdoc。
+     * 重置 srcdoc 会换掉整个文档上下文，旧的动画循环/定时器随之销毁，
+     * 所以和"新建一个 iframe"等效，但省掉了重新挂全屏按钮的麻烦。 */
+    v3dShowStage();
+    const f3=document.getElementById('viz3dFrame');
+    f3.srcdoc=d.viz3d_html||'';
+    f3.addEventListener('load',function on3d(){
+      f3.removeEventListener('load',on3d);
+      /* 重设 srcdoc 会换掉整个文档，之前注入的让位样式随之消失，加载完要补回来 */
+      v3dInnerGutter(true);
+      refit();
+      v3dPlaceFsButton();
+      [80,240,600].forEach(function(t){ setTimeout(v3dPlaceFsButton,t); });
+    });
+  }
+
+  const order={'补缺题':0,'变式题':1,'递进题':2,'对照题':3};
+  const recs=[...(d.recommendations||[])].sort((a,b)=>(order[a.kind]??9)-(order[b.kind]??9));
+  document.getElementById('recList').innerHTML=simpleType
+    ? '<div class="meta">'+(isParts3d?'3D 场景题暂无本地四维参考题，可在「AI 接入」里配置接口后用「AI 出 4 道题」生成同类练习。':'流程 / 有机题暂无本地四维参考题，可在「AI 接入」里配置接口后用「AI 出 4 道题」生成同类练习。')+'</div>'
+    : (recs.length?recs.map(r=>
+    '<div class="rec"><span class="kind">'+esc(r.kind)+'</span>'
+    +'<h4>'+esc(r.title)+'</h4>'
+    +'<div class="q">'+esc(r.question)+'</div>'
+    +'<div class="meta">难度 '+esc(r.difficulty)+' ｜ 约 '+r.time_minutes+' 分钟 ｜ 来源 '+esc(r.source)+'</div>'
+    +'<div class="why">💡 '+esc(r.why)+'</div>'+practiceLink(r.id)+'</div>').join('')
+    : '<div class="meta">这道题不在内置反应库里，暂无本地参考题'+(aiReady()?'——可用上方「AI 出 4 道题」让模型生成。':'。')+'</div>');
+
+  const pa=d.parse;
+  document.getElementById('parseInfo').innerHTML=isParts3d
+    ? '<p><b>场景：</b>'+esc(p.title||d.parse.model||'—')+'</p>'
+      +'<p><b>说明：</b>'+esc(p.phenomenon||p.subtitle||'—')+'</p>'
+      +'<p><b>分步观察：</b></p><ol>'+(((p.partsScene&&p.partsScene.steps)||[]).map(s=>'<li>'+esc((s&&s.name||'')+'：'+(s&&s.desc||''))+'</li>').join('')||'<li>—</li>')+'</ol>'
+      +'<p><b>观察要点：</b></p><ol>'+(((p.partsScene&&p.partsScene.notes)||[]).map(s=>'<li>'+esc(s)+'</li>').join('')||'<li>—</li>')+'</ol>'
+      +'<p><b>学情诊断：</b>'+esc(((d.diagnosis&&d.diagnosis.weak_points)||[]).join('、')||'—')+' ｜ '+esc((d.diagnosis&&d.diagnosis.suggestion)||'')+'</p>'
+    : no3d
+    ? '<p><b>题型：</b>'+(isFlow?'化工流程':(isOrganic?'有机化学 / 高分子':'—'))+'</p>'
+      +'<p><b>知识点：</b>'+(kps||'—')+'</p>'
+      +'<p><b>相关方程式 / 结构式：</b>'+esc(p.equation||'—')+'</p>'
+      +'<p><b>分步讲解：</b></p><ol>'+((p.steps||[]).map(s=>'<li>'+esc(s)+'</li>').join('')||'<li>—</li>')+'</ol>'
+      +'<p><b>常见错误：</b>'+((p.mistakes||[]).map(esc).join('；')||'—')+'</p>'
+      +'<p><b>学情诊断：</b>'+esc(((d.diagnosis&&d.diagnosis.weak_points)||[]).join('、')||'—')+' ｜ '+esc((d.diagnosis&&d.diagnosis.suggestion)||'')+'</p>'
+    : '<p><b>知识点：</b>'+(kps||'—')+'</p>'
+      +'<p><b>待分析：</b>'+((pa.unknown||[]).map(esc).join('、')||'—')+'</p>'
+      +'<p><b>相关方程式：</b>'+((pa.formulas||[]).map(esc).join('；')||'—')+'</p>'
+      +'<p><b>认知层次：</b>'+esc(pa.cognitive_level||'—')+'</p>'
+      +'<p><b>常见错误：</b>'+((p.mistakes||[]).map(esc).join('；')||'—')+'</p>'
+      +'<p><b>分步讲解：</b></p><ol>'+((p.steps||[]).map(s=>'<li>'+esc(s)+'</li>').join('')||'<li>—</li>')+'</ol>'
+      +'<p><b>学情诊断：</b>'+esc(((d.diagnosis&&d.diagnosis.weak_points)||[]).join('、')||'—')+' ｜ '+esc((d.diagnosis&&d.diagnosis.suggestion)||'')+'</p>';
+}
+// 页面加载即自动跑 Zn+H+ 样例，打开即可看到三维动态效果
+window.addEventListener('DOMContentLoaded',function(){
+  // AI 视图：未配置时不联网，表单照常填好当前（可能是空的）配置
+  aiFillForm();
+  aiSetState();
+  fillSamples();
+  fillStats();
+  // 主导航：点击 + ←/→ 切换视图，并支持刷新后停在原视图
+  (function(){
+    var nav=document.querySelector('.hd-nav');
+    if(nav){
+      nav.addEventListener('click',function(e){
+        var el=e.target&&e.target.closest?e.target.closest('.nav-btn'):null;
+        if(el&&el.getAttribute('data-view')) switchView(el.getAttribute('data-view'));
+      });
+      nav.addEventListener('keydown',function(e){
+        if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight'&&e.key!=='Home'&&e.key!=='End') return;
+        var btns=[].slice.call(nav.querySelectorAll('.nav-btn'));
+        var i=btns.indexOf(document.activeElement);
+        if(i<0) return;
+        e.preventDefault();
+        var n=btns.length;
+        var j=e.key==='Home'?0:(e.key==='End'?n-1:(e.key==='ArrowRight'?(i+1)%n:(i-1+n)%n));
+        switchView(btns[j].getAttribute('data-view'));
+        btns[j].focus();
+      });
+    }
+    function route(){ if(routePractice()) return; switchView(location.hash || 'parse',true);
+      if(!CUR&&location.hash==='#parse') recoverPracticeReturn();
+      if(practiceReturn&&normalizeView(location.hash)==='parse'){var p=practiceReturn;practiceReturn=null;setScrollTop(p.scroll);if(p.link.isConnected)p.link.focus({preventScroll:true});}
+      /* 首次打开停在第 1 环节「输入题目」：早先这里会自动填入样例并立刻解析，
+       * 而解析完成又会把主内容滚到结果区，于是首屏落在「解析与验真」——
+       * 用户一进来看到的是结果，找不到输入框。现在只把光标放到输入框，不自动解析。 */
+      if(normalizeView(location.hash)==='parse'&&!CUR&&!analyzing){
+        try{
+          var qEl=document.getElementById('question');
+          if(qEl&&!qEl.value) qEl.focus({preventScroll:true});
+        }catch(e){}
+        setScrollTop(0);
+      }
+    }
+    route();
+    window.addEventListener('hashchange',route);
+    var header=document.querySelector('body > header');
+    function sizeStage(){
+      var sc=scrollerOf(), top=header?header.getBoundingClientRect().height:0;
+      document.documentElement.style.setProperty('--topbar-h',top+'px');
+      document.documentElement.style.setProperty('--result-viewport',Math.max(0,sc?sc.clientHeight:window.innerHeight-top)+'px');
+    }
+    sizeStage(); window.addEventListener('resize',sizeStage);
+    if(header&&typeof ResizeObserver==='function') new ResizeObserver(sizeStage).observe(header);
+  })();
+  // 学习工具的二级页签（知识速查 / 练习自测）
+  (function(){
+    var bar=document.querySelector('#view-tools .tabs');
+    if(!bar) return;
+    bar.addEventListener('click',function(e){
+      var el=e.target&&e.target.closest?e.target.closest('.tab'):null;
+      if(el&&el.getAttribute('data-tool')) switchTool(el.getAttribute('data-tool'));
+    });
+    bar.addEventListener('keydown',function(e){
+      if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight') return;
+      var tabs=[].slice.call(bar.querySelectorAll('.tab'));
+      var i=tabs.indexOf(document.activeElement);
+      if(i<0) return;
+      e.preventDefault();
+      var j=e.key==='ArrowRight'?(i+1)%tabs.length:(i-1+tabs.length)%tabs.length;
+      switchTool(tabs[j].getAttribute('data-tool'));
+      tabs[j].focus({preventScroll:true});
+    });
+  })();
+  // 结果区页签交互：点击 + 左右方向键（WAI-ARIA tablist 的常规做法）。
+  // 用事件委托，一次绑定即可覆盖全部页签，也不会因为后续重建 DOM 而失效。
+  (function(){
+    var bar=document.querySelector('#result .tabs');
+    if(!bar) return;
+    bar.addEventListener('click',function(e){
+      var el=e.target&&e.target.closest?e.target.closest('.tab'):null;
+      if(el&&el.getAttribute('data-tab')) switchTab(el.getAttribute('data-tab'));
+    });
+    bar.addEventListener('keydown',function(e){
+      if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight'&&e.key!=='Home'&&e.key!=='End') return;
+      var tabs=[].slice.call(bar.querySelectorAll('.tab'));
+      var i=tabs.indexOf(document.activeElement);
+      if(i<0) return;
+      e.preventDefault();
+      var n=tabs.length;
+      var j=e.key==='Home'?0:(e.key==='End'?n-1:(e.key==='ArrowRight'?(i+1)%n:(i-1+n)%n));
+      switchTab(tabs[j].getAttribute('data-tab'));
+      tabs[j].focus();
+    });
+  })();
+  // 笔记「回看」：onReview 收到的是笔记对象，把它的 question 填回输入框并重新解析
+  if(window.HWNotes) try{
+    window.HWNotes.onReview=function(note){
+      var q=note&&note.question?note.question:(typeof note==='string'?note:'');
+      if(!q) return;
+      document.getElementById('question').value=q;
+      analyze({manual:true});
+    };
+  }catch(e){}
+  document.getElementById('result').addEventListener('click',function(e){
+    var link=e.target.closest('a[href^="#practice/"]');
+    if(link&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey){ rememberPracticeReturn(link); }
+  });
+  // 三维视图全屏按钮（绑定用事件委托，按钮在标记里常驻，只绑一次）
+  var v3dBtn=document.getElementById('v3dFsBtn');
+  if(v3dBtn) v3dBtn.addEventListener('click',v3dToggleFullscreen);
+  /* 切走页签时自动退出全屏：否则会因为整个面板被 display:none，
+     画面变成一块白色空屏，用户以为页面卡住了。 */
+  document.querySelectorAll('.result-tabs .tab').forEach(function(t){
+    t.addEventListener('click',function(){ if(v3dFsElement()) v3dExitFullscreen(); });
+  });
+
+});
+</script>
+
+<!-- ============ 新手教程（spotlight 高亮引导） ============ -->
+<div class="tour-layer" id="tourLayer" hidden aria-live="polite">
+  <svg class="tour-veil" id="tourVeil" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <mask id="tourMaskHole">
+        <rect x="0" y="0" width="100%" height="100%" fill="#fff"/>
+        <rect id="tourHoleRect" x="0" y="0" width="0" height="0" rx="12" ry="12" fill="#000"/>
+      </mask>
+    </defs>
+    <rect x="0" y="0" width="100%" height="100%" fill="rgba(16,20,19,.62)" mask="url(#tourMaskHole)"/>
+  </svg>
+  <div class="tour-ring" id="tourRing" hidden></div>
+  <div class="tour-bubble" id="tourBubble" role="dialog" aria-modal="true"
+       aria-labelledby="tourTitle" aria-describedby="tourBody">
+    <div class="tour-hd">
+      <span class="tour-step" id="tourStepNo">1 / 8</span>
+      <button type="button" class="tour-x" id="tourClose" aria-label="结束引导" title="结束（Esc）">×</button>
+    </div>
+    <h2 class="tour-title" id="tourTitle"></h2>
+    <div class="tour-body" id="tourBody"></div>
+    <div class="tour-ft">
+      <label class="tour-dontask">
+        <input type="checkbox" id="tourDontAsk"> 下次不再自动弹出
+      </label>
+      <div class="tour-nav">
+        <button type="button" class="tour-btn" id="tourPrev">上一步</button>
+        <button type="button" class="tour-btn primary" id="tourNext">下一步</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>
