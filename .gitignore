@@ -28,3 +28,9 @@ desktop.ini
 # 日志
 *.log
 npm-debug.log*
+
+# Windows 保留设备名，命令意外重定向会生成，务必忽略
+CON
+PRN
+AUX
+NUL

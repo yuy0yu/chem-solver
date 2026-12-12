@@ -44,6 +44,19 @@
   var state = { lastError: "", lastLatency: 0, busy: false, lastFinish: "", lastTruncated: false, lastFiltered: false, rejects: [] };
 
   // ---------------- 配置 ----------------
+  /* 各模型的 max_tokens 上限不同，超了服务端直接 400。
+   * glm-4v-flash 实测上限 1024；文本模型给到 8000 也常见。
+   * 这里按模型名做保守钳制，宁小勿大。 */
+  function clampMaxTokens(model, want) {
+    var m = String(model || "").toLowerCase();
+    var cap = 8000;
+    if (/glm-4v|glm-4\.1v|vision/.test(m)) cap = 1024;   // 智谱视觉模型上限
+    else if (/glm-4-flash|glm-4-air/.test(m)) cap = 4000;
+    else if (/glm/.test(m)) cap = 4000;
+    var n = Number(want) || cap;
+    return Math.max(1, Math.min(cap, n));
+  }
+
   function getConfig() {
     var cfg = {};
     Object.keys(DEFAULTS).forEach(function (k) { cfg[k] = DEFAULTS[k]; });
@@ -132,7 +145,7 @@
       temperature: opt.temperature == null ? cfg.temperature : opt.temperature,
       stream: false
     };
-    if (opt.maxTokens) body.max_tokens = opt.maxTokens;
+    if (opt.maxTokens) body.max_tokens = clampMaxTokens(body.model, opt.maxTokens);
     // 结构化输出：部分服务不支持 response_format，失败时上层会自动去掉它重试
     if (opt.json) body.response_format = { type: "json_object" };
 
@@ -270,8 +283,8 @@
     var salvaged = salvageObjects(text);
     if (salvaged) return salvaged;
     var e = new Error(state.lastTruncated
-      ? "模型输出到一半被截断（已达 max_tokens 上限），这不代表格式写错了。稍后重试，或把它拆成更小的请求。"
-      : "模型没有按要求返回 JSON：" + String(text).slice(0, 120) + "…");
+      ? "题目较长，模型输出被截断了。可以：① 只截取题干部分重新识别；② 再点一次「开始解析」重试；③ 直接把题干文字粘贴到输入框（本地引擎能直接解析，不依赖模型）。"
+      : "模型返回的内容无法解析。建议直接把题干文字粘贴到输入框，本地引擎会直接处理，不需要经过模型。");
     e.raw = String(text || "");
     e.notJson = true;
     e.truncated = !!state.lastTruncated;
@@ -422,7 +435,10 @@
     "   禁止：下标字符(₂)、上标字符(⁺)、空格、系数前缀(2H2O 写成 H2O)、状态标记(aq)、箭头、中文。",
     "3. 仅为题意明确的反应题输出配平的完整方程式。非反应题或条件不足时，reaction 为 null。",
     "4. oxidationStates 只列化合价发生变化的元素，before/after 用数字（可为负）。",
-    "5. 只有题目要求分析、判断、配平一个明确反应，或选项本身围绕一个明确反应时，match 才为 true；周期律、概念、计算、实验综合题等没有可独立验证反应时设为 false。不要因为题目是选择题就丢掉明确反应；反应不清楚时必须填写 answer、steps、knowledge_points、question_type，直接解答原题。", 
+    "5. 只有题目要求分析、判断、配平一个明确反应，或选项本身围绕一个明确反应时，match 才为 true；周期律、概念、计算、实验综合题等没有可独立验证反应时设为 false。不要因为题目是选择题就丢掉明确反应；反应不清楚时必须填写 answer、steps、knowledge_points、question_type，直接解答原题。",
+    "5.1 严禁用「题目未给出具体方程式」「信息不足」作为不回答的理由。选择题的每个选项本身就是一条可判断的化学事实，必须逐项分析。",
+    "5.2 answer 必须是明确结论：选择题给出正确选项字母并说明理由（如「C。SO2 中 S 为 +4 价，被 FeCl3 氧化为 +6 价，SO2 作还原剂被氧化」）。除非题干确实残缺（如 OCR 丢了关键条件），否则不许写「无法判断」。",
+    "5.3 steps 必须逐项展开，每一项写清该选项发生的反应、元素化合价如何变化、是否被氧化或还原、结论对错。不能只写「分析每个选项」这种空标题。",
     "6. 数值必须自洽：electrons 要等于失电子总数，也等于得电子总数。",
     "7. 通用题 answer 写最终结论，steps 逐项分析或分步计算。若 OCR 有歧义或题干不完整，指出需要核对的内容，不猜测缺失条件。反应题也填写原题答案。仅提供安全的课堂化学知识，不提供危险操作或武器相关指导。"
   ].join("\n");
@@ -460,8 +476,14 @@
   var SYS_GENERAL = [
     "你是严谨的高中化学老师。按学生给出的原题作答，只输出一个 JSON 对象。",
     "先区分题目要选正确项还是错误项、单选还是多选；不要把选项中的说法当成已知事实。",
-    "按原题的字母和顺序逐项判断，每项注明正确或错误，并给出化学依据。核对 answer 中的选项是否与逐项结论和题目要求一致。非选择题按实际题意分步解答。",
-    "保持化学式、上下标、电荷、比较方向和题设条件，不擅自改写选项。若题图、条件或关键字符缺失且影响结论，answer 写无法确定，并具体指出需要补充或核对的内容，不猜答案。",
+    "【强制】steps 数组必须逐项展开，每个选项一个元素，格式固定为：",
+    "  \"A. 水蒸气使 Na2O2 变白：Na2O2 中 O 为 -1 价，部分歧化为 0 价和 -2 价，水未被还原，错误\"",
+    "  即每个元素都要写：选项字母 + 该选项涉及的反应或事实 + 化合价如何变化 + 是否被氧化/还原 + 该选项对错。",
+    "【禁止】以下敷衍写法一律不合格：\"分析每个选项\"、\"确定气体是否被还原\"、\"逐项判断\"、\"根据题意分析\"。",
+    "【禁止】用「题目未给出具体方程式」「信息不足」「无法判断」作为不回答的理由。选择题的每个选项本身就是可判断的化学事实。",
+    "answer 必须给出明确结论：选择题写正确选项字母 + 一句理由；非选择题写最终结果。只有题干确实残缺（关键条件丢失）时才写无法确定，且要具体指出缺什么。",
+    "核对 answer 中的选项是否与 steps 的逐项结论一致；不一致时以逐项分析为准并修正 answer。",
+    "保持化学式、上下标、电荷、比较方向和题设条件，不擅自改写选项。",
     "仅提供安全的课堂化学知识，不提供危险操作或武器相关指导。"
   ].join("\n");
 
@@ -505,7 +527,11 @@
       ] }
     ];
     function clean(t) { return String(t || "").replace(/^```[a-zA-Z]*\s*/, "").replace(/\s*```$/, "").trim(); }
-    return chat(messages, { model: cfg.visionModel, maxTokens: 1400, temperature: 0 }).then(function (t) {
+
+    /* glm-4v-flash 的 max_tokens 上限是 1024（服务端硬限制，超了直接 400）。
+     * 一道题完整转录通常 300-800 tokens，1024 够用；
+     * 特别长的题目会被截断，此时提示用户分段识别或直接粘贴文字。 */
+    return chat(messages, { model: cfg.visionModel, maxTokens: 1024, temperature: 0 }).then(function (t) {
       var draft = clean(t);
       if (!/[A-Z][a-z₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹0-9+⁺⁻]|［不清楚］/.test(draft)) return draft;
       var review = [
@@ -515,7 +541,7 @@
           { type: "image_url", image_url: { url: dataUrl } }
         ] }
       ];
-      return chat(review, { model: cfg.visionModel, maxTokens: 1600, temperature: 0 }).then(function (text) {
+      return chat(review, { model: cfg.visionModel, maxTokens: 1024, temperature: 0 }).then(function (text) {
         var revised = clean(text);
         // A partial/truncated review must not replace the complete draft.
         var options = function (s) { return (s.match(/(?:^|\s)[A-H][.．、)）]/gm) || []).map(function (m) { return m.trim()[0]; }).join(""); };

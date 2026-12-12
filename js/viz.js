@@ -521,7 +521,10 @@
     if (local && local.match_level === "exact") return Promise.resolve(assemble(local, question, studentAnswer, wrongPoints));
     if (!L || !L.isReady()) return Promise.reject(new Error("本地题库未精确匹配，请在「AI 接入」启用并保存配置后再解析这道题"));
 
-    return L.parseQuestion(question, { generalOnly: general }).then(function (res) {
+    /* generalOnly 必须同时覆盖"通用题"和"选择题"。
+     * 选择题的每个选项是独立事实，没有单一可配平方程式，
+     * 若走 SYS_PARSE（要求给出 reaction）会得到"无法判断"这种敷衍结果。 */
+    return L.parseQuestion(question, { generalOnly: general || choice }).then(function (res) {
       function textOnly(notice) {
         var d = generalAssemble(question, res.general, studentAnswer, res.reason);
         if (notice) d.warnings.push(notice);
