@@ -748,8 +748,8 @@
     <nav class="hd-nav" role="tablist" aria-label="主导航">
       <button type="button" class="nav-btn active" data-view="parse" role="tab" aria-selected="true">解析</button>
       <button type="button" class="nav-btn" data-view="tools" role="tab" aria-selected="false">学习工具</button>
-      <button type="button" class="nav-btn" data-view="ai" role="tab" aria-selected="false">AI 接入</button>
       <button type="button" class="nav-btn" data-view="notes" role="tab" aria-selected="false">我的笔记</button>
+      <button type="button" class="nav-btn" data-view="ai" role="tab" aria-selected="false">AI 接入</button>
     </nav>
     <span class="mode">离线可用 · 化学专用</span>
   </div>
@@ -1899,6 +1899,15 @@ window.addEventListener('DOMContentLoaded', function(){
       h: '<p>解析过的题会自动落到<b>「我的笔记」</b>。右侧还有三块：历史记录、做题热力图、元素周期表。</p>'
         + '<p><b>点周期表里任意元素</b>，能看到电子层排布、3D 电子云、常见产物与相关反应。</p>'
         + '<div class="tour-tip">所有数据只存在你自己的浏览器里，可导出 Markdown / JSON 备份。</div>'
+    },
+    {
+      t: 'AI 接入：可选的增强能力',
+      sel: '.hd-nav [data-view="ai"]',
+      before: function(){ switchView('ai'); },
+      wait: 700,
+      h: '<p>最后一步是<b>「AI 接入」</b>。这是可选功能——不配置也能用：本地引擎能解析 18 个内置反应和常见题型。</p>'
+        + '<p>如果想让 AI 帮忙识别题库外的题目、生成变式题与分步讲解，在这里填任意 <b>OpenAI 兼容</b> 接口的 Base URL 与 Key，点「保存配置」即可。</p>'
+        + '<div class="tour-tip">公网版本不内置密钥，需要你自己填；本地双击启动版已配好，打开就能用。到本地关闭页面，密钥只存在你自己的浏览器里。</div>'
     }
   ];
 
@@ -3032,7 +3041,7 @@ window.addEventListener('DOMContentLoaded',function(){
   <div class="tour-bubble" id="tourBubble" role="dialog" aria-modal="true"
        aria-labelledby="tourTitle" aria-describedby="tourBody">
     <div class="tour-hd">
-      <span class="tour-step" id="tourStepNo">1 / 8</span>
+      <span class="tour-step" id="tourStepNo">1 / 9</span>
       <button type="button" class="tour-x" id="tourClose" aria-label="结束引导" title="结束（Esc）">×</button>
     </div>
     <h2 class="tour-title" id="tourTitle"></h2>
