@@ -5697,10 +5697,26 @@ window.HWTemplates = {
   Object.keys(LOOK).forEach(function (k) { BY_NORM[norm(k)] = LOOK[k]; });
 
   function look(formula) {
-    var raw = String(formula == null ? "" : formula);
-    // 去掉括号里的补充说明，如 "Fe₂O₃（铁红，颜料）" → "Fe₂O₃"
-    var bare = raw.replace(/（[^）]*）/g, "").replace(/\([^)]*\)/g, "").trim();
-    return BY_NORM[norm(bare)] || BY_NORM[norm(raw)] || null;
+    var raw = String(formula == null ? "" : formula).trim();
+    /* 1) 先用"完整原串"查一次。
+     *    数据库里的键本来就含括号（如 Cu(OH)₂、Fe(OH)₃、明矾 KAl₂·12H₂O），
+     *    必须优先按原串精确命中，绝不能先把括号剥掉。 */
+    var exact = BY_NORM[norm(raw)];
+    if (exact) return exact;
+
+    /* 2) 再试"末尾说明性括号"：只去掉结尾的（…），如
+     *    "Fe₂O₃（铁红，颜料）" → "Fe₂O₃"，"CuSO₄（胆矾）" → "CuSO₄"。
+     *    注意必须锚定在字符串末尾（$），
+     *    否则 Cu(OH)₂ 中的 (OH) 会被误删成 Cu₂ —— 那正是之前的 bug。 */
+    var bare = raw
+      .replace(/[（(][^）)]*[）)]\s*$/, "")
+      .trim();
+    var hit = BY_NORM[norm(bare)];
+
+    /* 3) 占位条目（state 为 —）只接受精确命中，不接受"剥括号后"的模糊命中。
+     *    否则 Cu(OH)₂ → Cu₂ 又会误中占位。 */
+    if (hit && hit.state === "—" && norm(bare) !== norm(raw)) return null;
+    return hit || null;
   }
 
   function count() { return Object.keys(LOOK).length; }
