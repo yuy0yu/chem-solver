@@ -6922,6 +6922,11 @@ window.HWTemplates = {
   function clear() {
     notes = [];
     persistNotes();
+    /* 历史记录是独立数组（K_HIST），早先这里只清 notes，
+     * 于是点「清空」后右侧「历史记录」仍然残留，与"清空全部笔记"的语义不符。
+     * 一并清掉并落盘，renderAll 会同时刷新列表/历史/热力图。 */
+    hist = [];
+    persistHist();
     pendingClear = false;
     panelId = null;
     editingId = null;
@@ -8524,7 +8529,7 @@ window.HWTemplates = {
 
   function clearAll() {
     clear();
-    toast("已清空全部笔记");
+    toast("已清空全部笔记与历史记录");
   }
 
   function saveCurrent() {
